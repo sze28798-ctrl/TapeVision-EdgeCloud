@@ -262,7 +262,7 @@ test -f docs/reproduction-notes.md
 test -f docs/interview-qa.md
 test -f docs/architecture.md
 test -f docs/improvement-roadmap.md
-rg -n "docs/复现说明与运行证据" README.md docs
+rg -n "docs/复现说明与运行证据" README.md docs/reproduction-notes.md docs/interview-qa.md docs/architecture.md docs/improvement-roadmap.md
 ```
 
 Expected:
@@ -824,7 +824,7 @@ Run:
 ```bash
 cmake --build edge_node/build
 ./edge_node/build/tapevision_edge_node_tests
-rg -n "docs/复现说明与运行证据" README.md docs
+rg -n "docs/复现说明与运行证据" README.md docs/reproduction-notes.md docs/interview-qa.md docs/architecture.md docs/improvement-roadmap.md
 rg -n "/home/WD24301037" README.md docs edge_node/app_config.cpp infra/production.env.example infra/PRODUCTION.md
 ```
 
