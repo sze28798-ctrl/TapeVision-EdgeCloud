@@ -33,15 +33,7 @@
 
 namespace {
 
-const int kFrameWidth = 1920;
-const int kFrameHeight = 1080;
-const int kFrameFps = 30;
-const float kDefectThreshold = 0.80f;
-const int kDefectClassId = -1;
 const int kYoloV8OutputSize = kMaxNumOutputBbox * sizeof(Detection) / sizeof(float) + 1;
-const std::size_t kFramePoolCapacity = 16;
-const std::size_t kInferQueueCapacity = 4;
-const std::size_t kStorageQueueCapacity = 8;
 
 std::atomic<bool> g_running(true);
 
