@@ -21,7 +21,7 @@ flowchart LR
 ## 边缘节点线程
 
 - `mock_camera`：读取视频帧，模拟工业相机连续输入，完成通道和尺寸归一化。
-- `trt_inference`：执行 TensorRT 推理，按置信度阈值和类别策略过滤结果。
+- `trt_inference`：执行 TensorRT 推理，按当前默认置信度阈值和类别策略过滤结果；本轮硬化会把这两个值接到运行时配置。
 - `async_storage`：绘制证据图，上传 SeaweedFS，写事件索引。
 - `pending_retry_thread`：周期性重试本地 pending 缺陷事件。
 - `WatchdogHandler`：监控关键线程是否长时间没有心跳。
@@ -33,12 +33,12 @@ flowchart LR
 ## 存储策略
 
 - 图片二进制写入 SeaweedFS。
-- `defect_db.csv` 只记录时间、帧号、类别、置信度、图片 URL 和对象名。
+- `defect_db.csv` 只记录时间、帧号、状态、类别、置信度、图片 URL 和对象名。
 - SeaweedFS 上传失败时，证据图和元数据写入 `pending_defects/`，后台线程恢复后补传。
 
 ## 配置入口
 
-主要运行时环境变量：
+当前已实现的运行时环境变量：
 
 - `TV_VIDEO_PATH`
 - `TV_ENGINE_PATH`
@@ -46,6 +46,9 @@ flowchart LR
 - `TV_SEAWEED_MASTER_HOST`
 - `TV_SEAWEED_MASTER_PORT`
 - `TV_LOOP_VIDEO`
+
+本轮硬化计划接入的运行时环境变量：
+
 - `TV_DEFECT_THRESHOLD`
 - `TV_DEFECT_CLASS_ID`
 - `TV_FRAME_WIDTH`

@@ -67,7 +67,7 @@ TapeVision EdgeCloud 来源于 2024 年 5 月到 8 月实习期间接触的电�
 - 固定容量对象池减少大图像反复分配。
 - 有界推理队列提供背压，推理积压时丢弃最旧帧，优先保证延迟。
 - TensorRT YOLOv8 engine 执行边缘侧推理。
-- 可配置置信度阈值和缺陷类别过滤。
+- 当前复现版包含默认置信度阈值，并保留默认缺陷类别策略（`-1` 表示不限制类别）；本轮硬化会把阈值和类别策略暴露为运行时配置。
 - 缺陷证据图上传 SeaweedFS。
 - 轻量事件索引写入 JuiceFS 挂载目录下的 `defect_db.csv`。
 - 上传失败时落盘到 `pending_defects/` 并后台重试。
@@ -113,7 +113,7 @@ Use this exact file content:
 
 ### 阈值为什么是 0.80？
 
-当前 `0.80` 是复现版默认值，用于减少演示中的低置信度误报。生产项目里不应该拍脑袋定阈值，而应该基于验证集按漏检率、误检率和产线复判成本做校准。这个仓库已经把阈值做成 `TV_DEFECT_THRESHOLD`，方便后续按验证集调整。
+当前 `0.80` 是复现版演示默认值，用于减少演示中的低置信度误报。生产项目里不应该拍脑袋定阈值，而应该基于验证集按漏检率、误检率和产线复判成本做校准。本轮硬化会把阈值接到 `TV_DEFECT_THRESHOLD`；在此之前它仍是代码中的演示默认值，后续可按验证集调整。
 
 ### 为什么推理队列满了要丢最旧帧？
 
@@ -121,7 +121,7 @@ Use this exact file content:
 
 ### SeaweedFS 和 JuiceFS 分别用来做什么？
 
-SeaweedFS 存证据图片这类高频对象数据，适合边缘侧热数据写入。JuiceFS 提供类 POSIX 的共享挂载目录，当前用于保存轻量事件索引和配置类文件。`defect_db.csv` 中只保存图片引用，不保存图片二进制。
+SeaweedFS 存证据图片这类高频对象数据，适合边缘侧热数据写入。JuiceFS 提供类 POSIX 的共享挂载目录，当前用于保存轻量事件索引和 pending 缺陷恢复数据。运行配置来自环境变量，`defect_db.csv` 中只保存图片引用，不保存图片二进制。
 
 ### 为什么不用数据库？
 
@@ -164,7 +164,7 @@ flowchart LR
 ## 边缘节点线程
 
 - `mock_camera`：读取视频帧，模拟工业相机连续输入，完成通道和尺寸归一化。
-- `trt_inference`：执行 TensorRT 推理，按置信度阈值和类别策略过滤结果。
+- `trt_inference`：执行 TensorRT 推理，按当前默认置信度阈值和类别策略过滤结果；本轮硬化会把这两个值接到运行时配置。
 - `async_storage`：绘制证据图，上传 SeaweedFS，写事件索引。
 - `pending_retry_thread`：周期性重试本地 pending 缺陷事件。
 - `WatchdogHandler`：监控关键线程是否长时间没有心跳。
@@ -176,12 +176,12 @@ flowchart LR
 ## 存储策略
 
 - 图片二进制写入 SeaweedFS。
-- `defect_db.csv` 只记录时间、帧号、类别、置信度、图片 URL 和对象名。
+- `defect_db.csv` 只记录时间、帧号、状态、类别、置信度、图片 URL 和对象名。
 - SeaweedFS 上传失败时，证据图和元数据写入 `pending_defects/`，后台线程恢复后补传。
 
 ## 配置入口
 
-主要运行时环境变量：
+当前已实现的运行时环境变量：
 
 - `TV_VIDEO_PATH`
 - `TV_ENGINE_PATH`
@@ -189,6 +189,9 @@ flowchart LR
 - `TV_SEAWEED_MASTER_HOST`
 - `TV_SEAWEED_MASTER_PORT`
 - `TV_LOOP_VIDEO`
+
+本轮硬化计划接入的运行时环境变量：
+
 - `TV_DEFECT_THRESHOLD`
 - `TV_DEFECT_CLASS_ID`
 - `TV_FRAME_WIDTH`
