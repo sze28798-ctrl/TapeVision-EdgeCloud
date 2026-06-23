@@ -166,13 +166,15 @@ struct PipelineMetrics {
 
 class TensorRTDefectDetector {
 public:
-    explicit TensorRTDefectDetector(const std::string& engine_path)
+    TensorRTDefectDetector(const std::string& engine_path, float defect_threshold, int defect_class_id)
         : runtime_(nullptr),
           engine_(nullptr),
           context_(nullptr),
           stream_(nullptr),
           output_buffer_host_(nullptr),
           model_bboxes_(0),
+          defect_threshold_(defect_threshold),
+          defect_class_id_(defect_class_id),
           initialized_(false) {
         device_buffers_[0] = nullptr;
         device_buffers_[1] = nullptr;
@@ -234,10 +236,10 @@ public:
         for (std::size_t i = 0; i < res_batch[0].size(); ++i) {
             Detection& det = res_batch[0][i];
             const int class_id = static_cast<int>(det.class_id);
-            if (det.conf < kDefectThreshold) {
+            if (det.conf < defect_threshold_) {
                 continue;
             }
-            if (kDefectClassId >= 0 && class_id != kDefectClassId) {
+            if (defect_class_id_ >= 0 && class_id != defect_class_id_) {
                 continue;
             }
 
@@ -335,6 +337,8 @@ private:
     void* device_buffers_[2];
     float* output_buffer_host_;
     int model_bboxes_;
+    float defect_threshold_;
+    int defect_class_id_;
     bool initialized_;
 };
 
@@ -443,12 +447,12 @@ int main() {
                   << " is not a mount point; defect_db.csv will be written to local filesystem" << std::endl;
     }
 
-    ObjectPoolBuffer<cv::Mat> pool(kFramePoolCapacity, []() {
-        return std::unique_ptr<cv::Mat>(new cv::Mat(kFrameHeight, kFrameWidth, CV_8UC3));
+    ObjectPoolBuffer<cv::Mat> pool(config.frame_pool_capacity, [&config]() {
+        return std::unique_ptr<cv::Mat>(new cv::Mat(config.frame_height, config.frame_width, CV_8UC3));
     });
 
-    BlockingQueue<FrameContext> infer_queue(kInferQueueCapacity);
-    BlockingQueue<FrameContext> storage_queue(kStorageQueueCapacity);
+    BlockingQueue<FrameContext> infer_queue(config.infer_queue_capacity);
+    BlockingQueue<FrameContext> storage_queue(config.storage_queue_capacity);
     PipelineMetrics metrics;
     PendingDefectStore pending_store(config.lake_path);
     WatchdogHandler watchdog(3000);
@@ -458,7 +462,7 @@ int main() {
     watchdog.start();
 
     StreamUploader uploader(config.seaweed_master_host, config.seaweed_master_port, 2);
-    TensorRTDefectDetector detector(config.engine_path);
+    TensorRTDefectDetector detector(config.engine_path, config.defect_threshold, config.defect_class_id);
     if (!detector.ready()) {
         std::cerr << "[Main] TensorRT detector initialization failed; shutting down" << std::endl;
         uploader.shutdown();
@@ -477,7 +481,7 @@ int main() {
         }
 
         uint64_t frame_id = 0;
-        const std::chrono::milliseconds frame_interval(1000 / kFrameFps);
+        const std::chrono::milliseconds frame_interval(1000 / config.frame_fps);
         while (g_running.load(std::memory_order_acquire)) {
             const auto frame_begin = std::chrono::steady_clock::now();
             watchdog.kick_watchdog("mock_camera");
@@ -507,8 +511,8 @@ int main() {
             } else if (frame->channels() == 4) {
                 cv::cvtColor(*frame, *frame, cv::COLOR_BGRA2BGR);
             }
-            if (frame->cols != kFrameWidth || frame->rows != kFrameHeight || frame->type() != CV_8UC3) {
-                cv::resize(*frame, *frame, cv::Size(kFrameWidth, kFrameHeight));
+            if (frame->cols != config.frame_width || frame->rows != config.frame_height || frame->type() != CV_8UC3) {
+                cv::resize(*frame, *frame, cv::Size(config.frame_width, config.frame_height));
             }
 
             const uint64_t current_frame_id = ++frame_id;
@@ -548,7 +552,7 @@ int main() {
                     ctx.confidence = ctx.detections[i].confidence;
                 }
             }
-            if (ctx.confidence >= kDefectThreshold) {
+            if (ctx.confidence >= config.defect_threshold) {
                 ctx.state = FrameState::HasDefect;
             }
 
