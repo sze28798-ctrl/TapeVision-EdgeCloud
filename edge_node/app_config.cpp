@@ -1,6 +1,7 @@
 #include "app_config.hpp"
 
 #include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
@@ -78,7 +79,8 @@ float env_float_or_default(const char* name, float default_value, float min_valu
     errno = 0;
     char* end = nullptr;
     const float parsed = std::strtof(value, &end);
-    if (errno != 0 || end == value || *end != '\0' || parsed < min_value || parsed > max_value) {
+    if (errno != 0 || end == value || *end != '\0' || !std::isfinite(parsed) || parsed < min_value ||
+        parsed > max_value) {
         std::cerr << "[Config] invalid float for " << name << ": " << value
                   << ", using " << default_value << std::endl;
         return default_value;

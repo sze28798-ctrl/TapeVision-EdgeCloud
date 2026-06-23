@@ -90,6 +90,12 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     expect_true(fallback.storage_queue_capacity == kStorageQueueCapacity,
                 "invalid storage queue capacity falls back to default");
 
+    setenv("TV_DEFECT_THRESHOLD", "nan", 1);
+
+    const AppConfig nan_fallback = load_config();
+    expect_true(nearly_equal(nan_fallback.defect_threshold, kDefectThreshold),
+                "nan defect threshold falls back to default");
+
     unsetenv("TV_VIDEO_PATH");
     unsetenv("TV_ENGINE_PATH");
     unsetenv("TV_LAKE_PATH");
