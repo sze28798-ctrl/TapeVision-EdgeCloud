@@ -1,0 +1,38 @@
+# Build outputs
+edge_node/build/
+**/build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+CTestTestfile.cmake
+Testing/
+
+# Vendored/runtime dependencies and generated data
+third_party/
+edge_node/tensorrtx/
+edge_node/cpp-httplib/
+
+# Local storage service data
+central_cloud/demo_data/
+central_cloud/juicefs_meta/
+central_cloud/mount_point/
+central_cloud/backup/
+central_cloud/*.log
+
+# Model weights, engines, media, and generated evidence
+*.engine
+*.pt
+*.onnx
+*.wts
+*.mp4
+*.avi
+*.mov
+*.jpg
+*.jpeg
+*.png
+pending_defects/
+
+# Logs and local editor files
+*.log
+.vscode/

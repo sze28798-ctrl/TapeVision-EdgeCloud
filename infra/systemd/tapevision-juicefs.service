@@ -1,0 +1,18 @@
+[Unit]
+Description=TapeVision JuiceFS shared metadata/index filesystem
+After=network-online.target tapevision-redis.service tapevision-minio.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=WD24301037
+Group=WD24301037
+EnvironmentFile=/etc/tapevision/tapevision.env
+ExecStartPre=/bin/bash -lc 'mkdir -p "$JUICEFS_MOUNT_POINT"'
+ExecStart=/bin/bash -lc 'exec env ACCESS_KEY="$JUICEFS_ACCESS_KEY" SECRET_KEY="$JUICEFS_SECRET_KEY" "$TV_ROOT"/third_party/juicefs mount "$JUICEFS_META_URL" "$JUICEFS_MOUNT_POINT" --no-usage-report'
+ExecStop=/bin/bash -lc '${TV_ROOT}/third_party/juicefs umount "$JUICEFS_MOUNT_POINT"'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

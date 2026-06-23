@@ -1,0 +1,19 @@
+[Unit]
+Description=TapeVision TensorRT edge inference node
+After=network-online.target tapevision-seaweed.service tapevision-juicefs.service
+Wants=network-online.target
+Requires=tapevision-seaweed.service tapevision-juicefs.service
+
+[Service]
+Type=simple
+User=WD24301037
+Group=WD24301037
+EnvironmentFile=/etc/tapevision/tapevision.env
+WorkingDirectory=/home/WD24301037/TapeVision-EdgeCloud/edge_node/build
+ExecStart=/bin/bash -lc 'exec "$TV_ROOT"/edge_node/build/tapevision_edge_node'
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

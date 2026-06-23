@@ -1,0 +1,18 @@
+[Unit]
+Description=TapeVision SeaweedFS edge object store
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=WD24301037
+Group=WD24301037
+EnvironmentFile=/etc/tapevision/tapevision.env
+WorkingDirectory=/home/WD24301037/TapeVision-EdgeCloud/third_party
+ExecStart=/bin/bash -lc 'exec "$TV_ROOT"/third_party/weed server -dir="$TV_SEAWEED_DATA_DIR" -volume.max="$TV_SEAWEED_VOLUME_MAX"'
+Restart=always
+RestartSec=5
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

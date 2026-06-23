@@ -1,0 +1,17 @@
+[Unit]
+Description=TapeVision Redis metadata backend for JuiceFS
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/tapevision/tapevision.env
+ExecStartPre=/bin/bash -lc 'mkdir -p "$TV_ROOT"/central_cloud/demo_data/redis'
+ExecStartPre=-/usr/bin/docker rm -f tapevision-redis
+ExecStart=/bin/bash -lc 'exec /usr/bin/docker run --name tapevision-redis -p 6379:6379 -v "$TV_ROOT"/central_cloud/demo_data/redis:/data redis:7-alpine redis-server --appendonly yes'
+ExecStop=-/usr/bin/docker stop tapevision-redis
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
