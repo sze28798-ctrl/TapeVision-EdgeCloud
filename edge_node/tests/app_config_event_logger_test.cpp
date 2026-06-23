@@ -2,6 +2,7 @@
 #include "event_logger.hpp"
 #include "pending_defect_store.hpp"
 
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -15,6 +16,10 @@ namespace {
 
 bool contains(const std::string& text, const std::string& needle) {
     return text.find(needle) != std::string::npos;
+}
+
+bool nearly_equal(float lhs, float rhs) {
+    return std::fabs(lhs - rhs) < 0.0001f;
 }
 
 std::string read_file(const std::string& path) {
@@ -36,6 +41,14 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     setenv("TV_SEAWEED_MASTER_HOST", "10.0.0.7", 1);
     setenv("TV_SEAWEED_MASTER_PORT", "not-a-port", 1);
     setenv("TV_LOOP_VIDEO", "yes", 1);
+    setenv("TV_DEFECT_THRESHOLD", "0.73", 1);
+    setenv("TV_DEFECT_CLASS_ID", "2", 1);
+    setenv("TV_FRAME_WIDTH", "1280", 1);
+    setenv("TV_FRAME_HEIGHT", "720", 1);
+    setenv("TV_FRAME_FPS", "25", 1);
+    setenv("TV_FRAME_POOL_CAPACITY", "9", 1);
+    setenv("TV_INFER_QUEUE_CAPACITY", "3", 1);
+    setenv("TV_STORAGE_QUEUE_CAPACITY", "5", 1);
 
     const AppConfig config = load_config();
 
@@ -45,6 +58,37 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     expect_true(config.seaweed_master_host == "10.0.0.7", "SeaweedFS host comes from environment");
     expect_true(config.seaweed_master_port == kSeaweedMasterPort, "invalid port falls back to default");
     expect_true(config.loop_video_input, "yes parses as true");
+    expect_true(nearly_equal(config.defect_threshold, 0.73f), "defect threshold comes from environment");
+    expect_true(config.defect_class_id == 2, "defect class id comes from environment");
+    expect_true(config.frame_width == 1280, "frame width comes from environment");
+    expect_true(config.frame_height == 720, "frame height comes from environment");
+    expect_true(config.frame_fps == 25, "frame fps comes from environment");
+    expect_true(config.frame_pool_capacity == 9U, "frame pool capacity comes from environment");
+    expect_true(config.infer_queue_capacity == 3U, "infer queue capacity comes from environment");
+    expect_true(config.storage_queue_capacity == 5U, "storage queue capacity comes from environment");
+
+    setenv("TV_DEFECT_THRESHOLD", "bad-threshold", 1);
+    setenv("TV_DEFECT_CLASS_ID", "bad-class", 1);
+    setenv("TV_FRAME_WIDTH", "0", 1);
+    setenv("TV_FRAME_HEIGHT", "-1", 1);
+    setenv("TV_FRAME_FPS", "0", 1);
+    setenv("TV_FRAME_POOL_CAPACITY", "0", 1);
+    setenv("TV_INFER_QUEUE_CAPACITY", "0", 1);
+    setenv("TV_STORAGE_QUEUE_CAPACITY", "0", 1);
+
+    const AppConfig fallback = load_config();
+    expect_true(nearly_equal(fallback.defect_threshold, kDefectThreshold),
+                "invalid defect threshold falls back to default");
+    expect_true(fallback.defect_class_id == kDefectClassId, "invalid defect class id falls back to default");
+    expect_true(fallback.frame_width == kFrameWidth, "invalid frame width falls back to default");
+    expect_true(fallback.frame_height == kFrameHeight, "invalid frame height falls back to default");
+    expect_true(fallback.frame_fps == kFrameFps, "invalid frame fps falls back to default");
+    expect_true(fallback.frame_pool_capacity == kFramePoolCapacity,
+                "invalid frame pool capacity falls back to default");
+    expect_true(fallback.infer_queue_capacity == kInferQueueCapacity,
+                "invalid infer queue capacity falls back to default");
+    expect_true(fallback.storage_queue_capacity == kStorageQueueCapacity,
+                "invalid storage queue capacity falls back to default");
 
     unsetenv("TV_VIDEO_PATH");
     unsetenv("TV_ENGINE_PATH");
@@ -52,6 +96,14 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     unsetenv("TV_SEAWEED_MASTER_HOST");
     unsetenv("TV_SEAWEED_MASTER_PORT");
     unsetenv("TV_LOOP_VIDEO");
+    unsetenv("TV_DEFECT_THRESHOLD");
+    unsetenv("TV_DEFECT_CLASS_ID");
+    unsetenv("TV_FRAME_WIDTH");
+    unsetenv("TV_FRAME_HEIGHT");
+    unsetenv("TV_FRAME_FPS");
+    unsetenv("TV_FRAME_POOL_CAPACITY");
+    unsetenv("TV_INFER_QUEUE_CAPACITY");
+    unsetenv("TV_STORAGE_QUEUE_CAPACITY");
 }
 
 void test_write_defect_log_writes_header_and_escapes_csv_fields() {
