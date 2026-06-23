@@ -34,6 +34,7 @@
 namespace {
 
 const int kYoloV8OutputSize = kMaxNumOutputBbox * sizeof(Detection) / sizeof(float) + 1;
+const uint64_t kMaxFramePoolBytes = 512ULL * 1024ULL * 1024ULL;
 
 std::atomic<bool> g_running(true);
 
@@ -228,7 +229,7 @@ public:
         CUDA_CHECK(cudaStreamSynchronize(stream_));
 
         std::vector<std::vector<Detection> > res_batch;
-        batch_nms(res_batch, output_buffer_host_, kBatchSize, kYoloV8OutputSize, kConfThresh, kNmsThresh);
+        batch_nms(res_batch, output_buffer_host_, kBatchSize, kYoloV8OutputSize, defect_threshold_, kNmsThresh);
         if (res_batch.empty()) {
             return boxes;
         }
@@ -447,6 +448,23 @@ int main() {
                   << " is not a mount point; defect_db.csv will be written to local filesystem" << std::endl;
     }
 
+    const uint64_t frame_pixels =
+        static_cast<uint64_t>(config.frame_width) * static_cast<uint64_t>(config.frame_height);
+    if (frame_pixels > static_cast<uint64_t>(kMaxInputImageSize)) {
+        std::cerr << "[Config] frame geometry " << config.frame_width << "x" << config.frame_height
+                  << " requires " << frame_pixels << " pixels, exceeding TensorRT preprocess limit "
+                  << kMaxInputImageSize << std::endl;
+        return 1;
+    }
+
+    const uint64_t frame_pool_bytes =
+        frame_pixels * 3ULL * static_cast<uint64_t>(config.frame_pool_capacity);
+    if (frame_pool_bytes > kMaxFramePoolBytes) {
+        std::cerr << "[Config] frame pool requires " << frame_pool_bytes
+                  << " bytes, exceeding startup budget " << kMaxFramePoolBytes << " bytes" << std::endl;
+        return 1;
+    }
+
     ObjectPoolBuffer<cv::Mat> pool(config.frame_pool_capacity, [&config]() {
         return std::unique_ptr<cv::Mat>(new cv::Mat(config.frame_height, config.frame_width, CV_8UC3));
     });
@@ -552,7 +570,7 @@ int main() {
                     ctx.confidence = ctx.detections[i].confidence;
                 }
             }
-            if (ctx.confidence >= config.defect_threshold) {
+            if (!ctx.detections.empty()) {
                 ctx.state = FrameState::HasDefect;
             }
 
