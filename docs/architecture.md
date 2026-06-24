@@ -21,7 +21,7 @@ flowchart LR
 ## 边缘节点线程
 
 - `mock_camera`：读取视频帧，模拟工业相机连续输入，完成通道和尺寸归一化。
-- `trt_inference`：执行 TensorRT 推理，按当前默认置信度阈值和类别策略过滤结果；本轮硬化会把这两个值接到运行时配置。
+- `trt_inference`：执行 TensorRT 推理，按 `TV_DEFECT_THRESHOLD` 和 `TV_DEFECT_CLASS_ID` 过滤结果。置信度必须严格大于阈值；类别默认值 `-1` 表示不限制类别。
 - `async_storage`：绘制证据图，上传 SeaweedFS，写事件索引。
 - `pending_retry_thread`：周期性重试本地 pending 缺陷事件。
 - `WatchdogHandler`：监控关键线程是否长时间没有心跳。
@@ -29,6 +29,8 @@ flowchart LR
 ## 背压策略
 
 推理队列容量有限。当采集速度高于推理速度时，系统丢弃最旧的待推理帧，而不是无限排队。这样做的目标是保证边缘报警的实时性。生产环境需要把丢帧数纳入监控。
+
+推理和存储消费者在等待下一项之前会先释放当前持有的池化帧，避免低对象池容量和低队列容量组合下，消费者等待新任务时继续占用稀缺帧对象。
 
 ## 存储策略
 
@@ -38,22 +40,11 @@ flowchart LR
 
 ## 配置入口
 
-当前已实现的运行时环境变量：
+以下运行时环境变量均已实现：
 
-- `TV_VIDEO_PATH`
-- `TV_ENGINE_PATH`
-- `TV_LAKE_PATH`
-- `TV_SEAWEED_MASTER_HOST`
-- `TV_SEAWEED_MASTER_PORT`
-- `TV_LOOP_VIDEO`
+- 路径与服务：`TV_VIDEO_PATH`、`TV_ENGINE_PATH`、`TV_LAKE_PATH`、`TV_SEAWEED_MASTER_HOST`、`TV_SEAWEED_MASTER_PORT`、`TV_LOOP_VIDEO`。
+- 检测策略：`TV_DEFECT_THRESHOLD`（默认 `0.80`）、`TV_DEFECT_CLASS_ID`（默认 `-1`）。
+- 帧配置：`TV_FRAME_WIDTH`（默认 `1920`）、`TV_FRAME_HEIGHT`（默认 `1080`）、`TV_FRAME_FPS`（默认 `30`）。
+- 容量配置：`TV_FRAME_POOL_CAPACITY`（默认 `16`）、`TV_INFER_QUEUE_CAPACITY`（默认 `4`）、`TV_STORAGE_QUEUE_CAPACITY`（默认 `8`）。
 
-本轮硬化计划接入的运行时环境变量：
-
-- `TV_DEFECT_THRESHOLD`
-- `TV_DEFECT_CLASS_ID`
-- `TV_FRAME_WIDTH`
-- `TV_FRAME_HEIGHT`
-- `TV_FRAME_FPS`
-- `TV_FRAME_POOL_CAPACITY`
-- `TV_INFER_QUEUE_CAPACITY`
-- `TV_STORAGE_QUEUE_CAPACITY`
+启动时会校验配置帧尺寸没有超过 TensorRT 预处理像素上限，并校验按 BGR 帧估算的预分配对象池不超过 `512 MiB`；校验失败时进程直接退出。

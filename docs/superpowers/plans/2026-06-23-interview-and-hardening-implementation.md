@@ -12,9 +12,8 @@
 
 ## Execution Notes
 
-- The current workspace is not a valid Git repository: `git status --short` returns `fatal: not a git repository (or any of the parent directories): .git`.
-- Do not run `git init`, delete `.git`, or otherwise repair Git unless the user explicitly asks.
-- Each task still includes a commit step. If Git remains unavailable, run `git status --short`, confirm the same fatal error, and record that the commit was skipped because the repository metadata is missing.
+- Status correction (2026-06-24): the workspace is now a valid Git repository, so completed tasks should be committed normally.
+- Preserve the task sequence below as a historical implementation plan; its original Git-blockage expectations no longer describe the current workspace.
 - Keep code changes narrow. Do not delete `third_party`, `edge_node/tensorrtx`, build outputs, or runtime data in this plan.
 
 ## File Structure

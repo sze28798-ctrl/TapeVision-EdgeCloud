@@ -34,16 +34,17 @@ flowchart LR
 - `edge_node/app_config.hpp` / `edge_node/app_config.cpp`: environment-driven runtime configuration.
 - `edge_node/event_logger.hpp` / `edge_node/event_logger.cpp`: timestamp generation, mount-point detection and defect event CSV writing.
 - `edge_node/object_pool_buffer.hpp`: fixed-capacity frame object pool to reduce large `cv::Mat` allocation churn.
+- `edge_node/pipeline_runtime.hpp`: tested threshold, frame-validation, pacing and bounded-queue policies used by the pipeline.
 - `edge_node/stream_uploader.cpp`: asynchronous SeaweedFS upload worker.
 - `edge_node/watchdog_handler.cpp`: thread liveness monitoring.
 - `infra/`: local and production-style service scripts for JuiceFS, Redis, MinIO and SeaweedFS.
 
 ## Runtime Data Flow
 
-1. The capture thread reads video frames, converts them to BGR and resizes them to `1920x1080`.
+1. The capture thread reads video frames, converts them to BGR and resizes them to the configured frame geometry (`1920x1080` by default).
 2. Frames are acquired from a fixed object pool and submitted to a bounded inference queue.
 3. When inference falls behind, the queue drops the oldest pending frame to keep latency bounded.
-4. The inference thread runs a TensorRT YOLOv8 engine and filters detections by confidence.
+4. The inference thread runs a TensorRT YOLOv8 engine and filters detections by the configured confidence threshold and optional defect class.
 5. Defect frames are sent to the storage thread; normal frames only update metrics.
 6. The storage thread draws detection overlays, uploads evidence images to SeaweedFS and writes a lightweight event row to `defect_db.csv`.
 7. If SeaweedFS is unavailable, the evidence image and metadata are persisted under `pending_defects/` for retry.
@@ -59,7 +60,7 @@ cmake --build edge_node/build
 ./edge_node/build/tapevision_edge_node_tests
 ```
 
-The test target covers the extracted configuration and event logging modules. The full edge node binary requires the configured TensorRT engine, CUDA runtime, OpenCV and local storage services.
+The test target covers configuration, event logging, pending-event persistence and the runtime threshold, frame-validation, pacing and queue-policy helpers. The full edge node binary requires the configured TensorRT engine, CUDA runtime, OpenCV and local storage services.
 
 ## Run Locally
 
@@ -82,14 +83,26 @@ Then run the edge binary:
 ./edge_node/build/tapevision_edge_node
 ```
 
-Useful runtime environment variables:
+Runtime environment variables:
 
-- `TV_VIDEO_PATH`
-- `TV_ENGINE_PATH`
-- `TV_LAKE_PATH`
-- `TV_SEAWEED_MASTER_HOST`
-- `TV_SEAWEED_MASTER_PORT`
-- `TV_LOOP_VIDEO`
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `TV_VIDEO_PATH` | Input video used to simulate the camera stream | Sample video path from `app_config.cpp` |
+| `TV_ENGINE_PATH` | Serialized TensorRT engine | YOLOv8 engine path from `app_config.cpp` |
+| `TV_LAKE_PATH` | JuiceFS mount or local fallback path | `central_cloud/mount_point` path from `app_config.cpp` |
+| `TV_SEAWEED_MASTER_HOST` | SeaweedFS master host | `127.0.0.1` |
+| `TV_SEAWEED_MASTER_PORT` | SeaweedFS master port | `9333` |
+| `TV_LOOP_VIDEO` | Rewind the video at end of stream | `false` |
+| `TV_DEFECT_THRESHOLD` | Confidence cutoff; only greater values pass | `0.80` |
+| `TV_DEFECT_CLASS_ID` | Defect class filter; `-1` accepts every class | `-1` |
+| `TV_FRAME_WIDTH` | Normalized frame width | `1920` |
+| `TV_FRAME_HEIGHT` | Normalized frame height | `1080` |
+| `TV_FRAME_FPS` | Capture-loop pacing target | `30` |
+| `TV_FRAME_POOL_CAPACITY` | Eager frame-pool capacity | `16` |
+| `TV_INFER_QUEUE_CAPACITY` | Bounded inference queue capacity | `4` |
+| `TV_STORAGE_QUEUE_CAPACITY` | Bounded storage queue capacity | `8` |
+
+The threshold and class filter are configurable demonstration defaults, not calibrated production policy. A deployment still needs validation-set calibration against its false-negative, false-positive and review-cost targets. Detection confidence must be strictly greater than `TV_DEFECT_THRESHOLD`.
 
 ## Evidence and Reproduction Notes
 
