@@ -106,6 +106,16 @@ private:
     int value_;
 };
 
+void test_blocking_queue_rejects_zero_capacity() {
+    bool rejected = false;
+    try {
+        BlockingQueue<int> queue(0);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    expect_true(rejected, "zero-capacity blocking queue is rejected");
+}
+
 void test_blocking_queue_supports_move_only_non_default_constructible_items() {
     BlockingQueue<MoveOnlyNonDefaultContext> queue(1);
     expect_true(queue.push(MoveOnlyNonDefaultContext(42)), "non-default item enters queue");
@@ -384,6 +394,7 @@ void test_pending_defect_store_persists_failed_upload_for_retry() {
 }  // namespace
 
 int main() {
+    test_blocking_queue_rejects_zero_capacity();
     test_blocking_queue_supports_move_only_non_default_constructible_items();
     test_blocking_queue_pop_false_preserves_destination();
     test_blocking_queue_releasing_pop_returns_pool_item_before_waiting();

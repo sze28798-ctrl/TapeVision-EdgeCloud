@@ -97,7 +97,11 @@ inline std::chrono::steady_clock::duration frame_interval_for_fps(int frame_fps)
 template <typename T>
 class BlockingQueue {
 public:
-    explicit BlockingQueue(std::size_t max_size) : max_size_(max_size), closed_(false) {}
+    explicit BlockingQueue(std::size_t max_size) : max_size_(max_size), closed_(false) {
+        if (max_size_ == 0) {
+            throw std::invalid_argument("BlockingQueue capacity must be greater than zero");
+        }
+    }
 
     bool push(T item) {
         std::unique_lock<std::mutex> lock(mutex_);
