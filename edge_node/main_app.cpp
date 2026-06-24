@@ -1,15 +1,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <csignal>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
-#include <mutex>
-#include <queue>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -24,6 +21,7 @@
 #include "event_logger.hpp"
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
+#include "pipeline_runtime.hpp"
 #include "stream_uploader.hpp"
 #include "tensorrtx/yolov8/include/cuda_utils.h"
 #include "tensorrtx/yolov8/include/logging.h"
@@ -41,77 +39,6 @@ std::atomic<bool> g_running(true);
 void handle_signal(int) {
     g_running.store(false, std::memory_order_release);
 }
-
-template <typename T>
-class BlockingQueue {
-public:
-    explicit BlockingQueue(std::size_t max_size) : max_size_(max_size), closed_(false) {}
-
-    bool push(T item) {
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_not_full_.wait(lock, [this]() { return closed_ || queue_.size() < max_size_; });
-        if (closed_) {
-            return false;
-        }
-        queue_.push(std::move(item));
-        cv_not_empty_.notify_one();
-        return true;
-    }
-
-    bool push_drop_oldest(T item, bool* dropped_oldest) {
-        std::unique_lock<std::mutex> lock(mutex_);
-        if (closed_) {
-            return false;
-        }
-
-        bool dropped = false;
-        if (queue_.size() >= max_size_) {
-            queue_.pop();
-            dropped = true;
-        }
-
-        queue_.push(std::move(item));
-        if (dropped_oldest) {
-            *dropped_oldest = dropped;
-        }
-        cv_not_empty_.notify_one();
-        return true;
-    }
-
-    bool pop(T& item) {
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_not_empty_.wait(lock, [this]() { return closed_ || !queue_.empty(); });
-        if (queue_.empty()) {
-            return false;
-        }
-        item = std::move(queue_.front());
-        queue_.pop();
-        cv_not_full_.notify_one();
-        return true;
-    }
-
-    void close() {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            closed_ = true;
-        }
-        cv_not_empty_.notify_all();
-        cv_not_full_.notify_all();
-    }
-
-    std::size_t size() const {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return queue_.size();
-    }
-
-private:
-    std::size_t max_size_;
-    std::queue<T> queue_;
-    mutable std::mutex mutex_;
-    std::condition_variable cv_not_empty_;
-    std::condition_variable cv_not_full_;
-    bool closed_;
-};
 
 enum class FrameState {
     Normal,
@@ -237,7 +164,7 @@ public:
         for (std::size_t i = 0; i < res_batch[0].size(); ++i) {
             Detection& det = res_batch[0][i];
             const int class_id = static_cast<int>(det.class_id);
-            if (det.conf <= defect_threshold_) {
+            if (!passes_defect_threshold(det.conf, defect_threshold_)) {
                 continue;
             }
             if (defect_class_id_ >= 0 && class_id != defect_class_id_) {
@@ -448,19 +375,22 @@ int main() {
                   << " is not a mount point; defect_db.csv will be written to local filesystem" << std::endl;
     }
 
-    const uint64_t frame_pixels =
-        static_cast<uint64_t>(config.frame_width) * static_cast<uint64_t>(config.frame_height);
-    if (frame_pixels > static_cast<uint64_t>(kMaxInputImageSize)) {
+    const FrameConfigValidation frame_validation =
+        validate_frame_configuration(config.frame_width,
+                                     config.frame_height,
+                                     config.frame_pool_capacity,
+                                     static_cast<uint64_t>(kMaxInputImageSize),
+                                     kMaxFramePoolBytes);
+    if (frame_validation.error == FrameConfigError::PixelLimitExceeded) {
         std::cerr << "[Config] frame geometry " << config.frame_width << "x" << config.frame_height
-                  << " requires " << frame_pixels << " pixels, exceeding TensorRT preprocess limit "
+                  << " requires " << frame_validation.frame_pixels
+                  << " pixels, exceeding TensorRT preprocess limit "
                   << kMaxInputImageSize << std::endl;
         return 1;
     }
 
-    const uint64_t frame_pool_bytes =
-        frame_pixels * 3ULL * static_cast<uint64_t>(config.frame_pool_capacity);
-    if (frame_pool_bytes > kMaxFramePoolBytes) {
-        std::cerr << "[Config] frame pool requires " << frame_pool_bytes
+    if (frame_validation.error == FrameConfigError::PoolBudgetExceeded) {
+        std::cerr << "[Config] frame pool requires " << frame_validation.frame_pool_bytes
                   << " bytes, exceeding startup budget " << kMaxFramePoolBytes << " bytes" << std::endl;
         return 1;
     }
@@ -499,7 +429,8 @@ int main() {
         }
 
         uint64_t frame_id = 0;
-        const std::chrono::milliseconds frame_interval(1000 / config.frame_fps);
+        const std::chrono::steady_clock::duration frame_interval =
+            frame_interval_for_fps(config.frame_fps);
         while (g_running.load(std::memory_order_acquire)) {
             const auto frame_begin = std::chrono::steady_clock::now();
             watchdog.kick_watchdog("mock_camera");

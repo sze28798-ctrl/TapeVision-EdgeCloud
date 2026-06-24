@@ -1,12 +1,17 @@
 #include "app_config.hpp"
 #include "event_logger.hpp"
+#include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
+#include "pipeline_runtime.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -32,6 +37,115 @@ void expect_true(bool condition, const std::string& message) {
         std::cerr << "FAIL: " << message << std::endl;
         std::exit(1);
     }
+}
+
+struct PooledTestContext {
+    typedef ObjectPoolBuffer<int>::Ptr ItemPtr;
+
+    PooledTestContext() : previous_release_observed(nullptr) {}
+    PooledTestContext(ItemPtr&& pooled_item, std::atomic<bool>* release_observed)
+        : item(std::move(pooled_item)), previous_release_observed(release_observed) {}
+
+    PooledTestContext(PooledTestContext&& other) noexcept
+        : item(std::move(other.item)),
+          previous_release_observed(other.previous_release_observed) {
+        other.previous_release_observed = nullptr;
+    }
+
+    PooledTestContext& operator=(PooledTestContext&& other) noexcept {
+        std::atomic<bool>* released_flag =
+            item && !other.item ? previous_release_observed : nullptr;
+        item = std::move(other.item);
+        previous_release_observed = other.previous_release_observed;
+        other.previous_release_observed = nullptr;
+        if (released_flag) {
+            released_flag->store(true, std::memory_order_release);
+        }
+        return *this;
+    }
+
+    PooledTestContext(const PooledTestContext&) = delete;
+    PooledTestContext& operator=(const PooledTestContext&) = delete;
+
+    ItemPtr item;
+    std::atomic<bool>* previous_release_observed;
+};
+
+void test_blocking_queue_releases_previous_item_before_waiting_for_next() {
+    ObjectPoolBuffer<int> pool(1);
+    BlockingQueue<PooledTestContext> queue(1);
+    ObjectPoolBuffer<int>::Ptr item = pool.acquire();
+    std::atomic<bool> previous_release_observed(false);
+    expect_true(static_cast<bool>(item), "capacity-one pool supplies its only item");
+    expect_true(queue.push(PooledTestContext(std::move(item), &previous_release_observed)),
+                "first pooled context enters queue");
+
+    std::atomic<bool> first_pop_complete(false);
+    std::atomic<bool> second_pop_starting(false);
+    std::thread consumer([&]() {
+        PooledTestContext context;
+        first_pop_complete.store(queue.pop(context), std::memory_order_release);
+        second_pop_starting.store(true, std::memory_order_release);
+        queue.pop(context);
+    });
+
+    const std::chrono::steady_clock::time_point start_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (!second_pop_starting.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < start_deadline) {
+        std::this_thread::yield();
+    }
+
+    const std::chrono::steady_clock::time_point release_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (!previous_release_observed.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < release_deadline) {
+        std::this_thread::yield();
+    }
+
+    const bool released_before_close =
+        previous_release_observed.load(std::memory_order_acquire) && pool.available() == 1U;
+    queue.close();
+    consumer.join();
+
+    expect_true(first_pop_complete.load(std::memory_order_acquire), "consumer receives first pooled context");
+    expect_true(second_pop_starting.load(std::memory_order_acquire), "consumer starts second pop");
+    expect_true(released_before_close,
+                "blocking pop releases the previous context before waiting for another item");
+}
+
+void test_detection_confidence_must_be_strictly_above_threshold() {
+    expect_true(!passes_defect_threshold(0.79f, 0.80f), "confidence below threshold is rejected");
+    expect_true(!passes_defect_threshold(0.80f, 0.80f), "confidence equal to threshold is rejected");
+    expect_true(passes_defect_threshold(0.81f, 0.80f), "confidence above threshold is accepted");
+}
+
+void test_frame_configuration_validation_reports_geometry_and_pool_limits() {
+    const uint64_t max_pixels = 4000000ULL;
+    const uint64_t max_pool_bytes = 512ULL * 1024ULL * 1024ULL;
+
+    const FrameConfigValidation valid =
+        validate_frame_configuration(1920, 1080, 16U, max_pixels, max_pool_bytes);
+    expect_true(valid.error == FrameConfigError::None, "default frame configuration is valid");
+    expect_true(valid.frame_pixels == 2073600ULL, "validation reports configured frame pixels");
+    expect_true(valid.frame_pool_bytes == 99532800ULL, "validation reports eager pool bytes");
+
+    const FrameConfigValidation oversized_geometry =
+        validate_frame_configuration(2001, 2000, 1U, max_pixels, max_pool_bytes);
+    expect_true(oversized_geometry.error == FrameConfigError::PixelLimitExceeded,
+                "validation rejects geometry above preprocess pixel limit");
+
+    const FrameConfigValidation oversized_pool =
+        validate_frame_configuration(1920, 1080, 100U, max_pixels, max_pool_bytes);
+    expect_true(oversized_pool.error == FrameConfigError::PoolBudgetExceeded,
+                "validation rejects eager frame pool above memory budget");
+}
+
+void test_frame_interval_preserves_sub_millisecond_precision() {
+    const std::chrono::steady_clock::duration interval = frame_interval_for_fps(240);
+    const std::chrono::microseconds interval_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(interval);
+    expect_true(interval_us.count() == 4166, "240 FPS interval retains sub-millisecond precision");
 }
 
 void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
@@ -160,6 +274,10 @@ void test_pending_defect_store_persists_failed_upload_for_retry() {
 }  // namespace
 
 int main() {
+    test_blocking_queue_releases_previous_item_before_waiting_for_next();
+    test_detection_confidence_must_be_strictly_above_threshold();
+    test_frame_configuration_validation_reports_geometry_and_pool_limits();
+    test_frame_interval_preserves_sub_millisecond_precision();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
     test_write_defect_log_writes_header_and_escapes_csv_fields();
     test_pending_defect_store_persists_failed_upload_for_retry();
