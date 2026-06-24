@@ -319,6 +319,27 @@ int best_class_id(const std::vector<DetectionBox>& detections) {
     return class_id;
 }
 
+bool persist_pending_defect(PendingDefectStore& pending_store,
+                            uint64_t frame_id,
+                            float confidence,
+                            int class_id,
+                            const std::string& object_name,
+                            const cv::Mat& evidence,
+                            PipelineMetrics& metrics) {
+    std::string error;
+    if (!pending_store.enqueue_failed_upload(
+            frame_id, confidence, class_id, object_name, evidence, &error)) {
+        std::cerr << "[PendingStore] failed to persist pending defect frame="
+                  << frame_id << ": " << error << std::endl;
+        return false;
+    }
+
+    metrics.pending_defects.fetch_add(1, std::memory_order_relaxed);
+    std::cerr << "[PendingStore] queued pending defect frame=" << frame_id
+              << " object=" << object_name << std::endl;
+    return true;
+}
+
 void retry_pending_uploads(PendingDefectStore& pending_store,
                            StreamUploader& uploader,
                            const std::string& lake_path,
@@ -342,17 +363,22 @@ void retry_pending_uploads(PendingDefectStore& pending_store,
             continue;
         }
 
-        write_defect_log(event.frame_id,
-                         event.confidence,
-                         event.class_id,
-                         upload.object_url,
-                         event.object_name,
-                         lake_path);
+        if (!write_defect_log(event.frame_id,
+                              event.confidence,
+                              event.class_id,
+                              upload.object_url,
+                              event.object_name,
+                              lake_path)) {
+            std::cerr << "[PendingStore] upload succeeded but event log write failed for frame="
+                      << event.frame_id << "; keeping pending evidence for retry" << std::endl;
+            continue;
+        }
 
         std::string error;
         if (!pending_store.mark_uploaded(event, &error)) {
             std::cerr << "[PendingStore] uploaded but failed to remove pending event: "
                       << error << std::endl;
+            continue;
         }
 
         metrics.stored_defects.fetch_add(1, std::memory_order_relaxed);
@@ -568,30 +594,36 @@ int main() {
                 if (!upload.ok) {
                     std::cerr << "[Storage] SeaweedFS upload failed for frame=" << ctx.frame_id
                               << " object=" << object_name.str()
-                              << "; persisting pending evidence locally" << std::endl;
-                    std::string error;
-                    if (pending_store.enqueue_failed_upload(ctx.frame_id,
-                                                            ctx.confidence,
-                                                            best_class_id(ctx.detections),
-                                                            object_name.str(),
-                                                            evidence,
-                                                            &error)) {
-                        metrics.pending_defects.fetch_add(1, std::memory_order_relaxed);
-                        std::cerr << "[PendingStore] queued failed upload frame=" << ctx.frame_id
-                                  << " object=" << object_name.str() << std::endl;
-                    } else {
-                        std::cerr << "[PendingStore] failed to persist pending defect frame="
-                                  << ctx.frame_id << ": " << error << std::endl;
-                    }
+                              << "; persisting pending evidence under TV_LAKE_PATH" << std::endl;
+                    persist_pending_defect(pending_store,
+                                           ctx.frame_id,
+                                           ctx.confidence,
+                                           best_class_id(ctx.detections),
+                                           object_name.str(),
+                                           evidence,
+                                           metrics);
                     continue;
                 }
 
-                write_defect_log(ctx.frame_id,
-                                 ctx.confidence,
-                                 best_class_id(ctx.detections),
-                                 upload.object_url,
-                                 object_name.str(),
-                                 config.lake_path);
+                const int class_id = best_class_id(ctx.detections);
+                if (!write_defect_log(ctx.frame_id,
+                                      ctx.confidence,
+                                      class_id,
+                                      upload.object_url,
+                                      object_name.str(),
+                                      config.lake_path)) {
+                    std::cerr << "[Storage] SeaweedFS upload succeeded but event log write failed for frame="
+                              << ctx.frame_id
+                              << "; persisting pending evidence under TV_LAKE_PATH" << std::endl;
+                    persist_pending_defect(pending_store,
+                                           ctx.frame_id,
+                                           ctx.confidence,
+                                           class_id,
+                                           object_name.str(),
+                                           evidence,
+                                           metrics);
+                    continue;
+                }
                 metrics.stored_defects.fetch_add(1, std::memory_order_relaxed);
                 std::cerr << "[Storage] HAS_DEFECT frame=" << ctx.frame_id
                           << " confidence=" << ctx.confidence

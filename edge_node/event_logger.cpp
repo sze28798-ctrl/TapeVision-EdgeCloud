@@ -51,7 +51,7 @@ std::string csv_escape(const std::string& value) {
     return escaped;
 }
 
-void write_defect_log(uint64_t frame_id,
+bool write_defect_log(uint64_t frame_id,
                       float confidence,
                       int class_id,
                       const std::string& image_ref,
@@ -63,11 +63,11 @@ void write_defect_log(uint64_t frame_id,
     std::ofstream out(log_path.c_str(), std::ios::app);
     if (!out) {
         std::cerr << "[EventLogger] failed to open " << log_path << std::endl;
-        return;
+        return false;
     }
 
     if (need_header) {
-        out << "ts,frame_id,state,class_id,confidence,image_ref,object_name" << std::endl;
+        out << "ts,frame_id,state,class_id,confidence,image_ref,object_name\n";
     }
     out << timestamp_string() << ","
         << frame_id << ","
@@ -75,5 +75,16 @@ void write_defect_log(uint64_t frame_id,
         << class_id << ","
         << confidence << ","
         << csv_escape(image_ref) << ","
-        << csv_escape(object_name) << std::endl;
+        << csv_escape(object_name) << "\n";
+    if (!out) {
+        std::cerr << "[EventLogger] failed to write " << log_path << std::endl;
+        return false;
+    }
+
+    out.flush();
+    if (!out) {
+        std::cerr << "[EventLogger] failed to flush " << log_path << std::endl;
+        return false;
+    }
+    return true;
 }

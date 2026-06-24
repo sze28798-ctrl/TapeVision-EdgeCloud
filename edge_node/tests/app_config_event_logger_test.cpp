@@ -134,6 +134,24 @@ void test_blocking_queue_pop_false_preserves_destination() {
     expect_true(item.value() == 7, "pop false leaves destination unchanged");
 }
 
+void test_blocking_queue_drop_oldest_preserves_newest_items() {
+    BlockingQueue<int> queue(2);
+    bool dropped_oldest = false;
+
+    expect_true(queue.push_drop_oldest(1, &dropped_oldest), "first item enters queue");
+    expect_true(!dropped_oldest, "first item does not report a drop");
+    expect_true(queue.push_drop_oldest(2, &dropped_oldest), "second item enters queue");
+    expect_true(!dropped_oldest, "second item does not report a drop");
+    expect_true(queue.push_drop_oldest(3, &dropped_oldest), "third item enters full queue");
+    expect_true(dropped_oldest, "third item reports dropping the oldest item");
+
+    int item = 0;
+    expect_true(queue.pop(item), "first retained item leaves queue");
+    expect_true(item == 2, "oldest queued item was dropped");
+    expect_true(queue.pop(item), "newest retained item leaves queue");
+    expect_true(item == 3, "newest item remains queued");
+}
+
 void test_blocking_queue_releasing_pop_returns_pool_item_before_waiting() {
     ObjectPoolBuffer<int> pool(1);
     BlockingQueue<PooledTestContext> queue(1);
@@ -351,12 +369,14 @@ void test_write_defect_log_writes_header_and_escapes_csv_fields() {
     char* dir = mkdtemp(dir_template);
     expect_true(dir != nullptr, "mkdtemp creates a temporary directory");
 
-    write_defect_log(42,
-                     0.91f,
-                     3,
-                     "http://127.0.0.1:9333/3,abc",
-                     "defect \"paper\" frame.jpg",
-                     dir);
+    const bool written =
+        write_defect_log(42,
+                         0.91f,
+                         3,
+                         "http://127.0.0.1:9333/3,abc",
+                         "defect \"paper\" frame.jpg",
+                         dir);
+    expect_true(written, "defect log reports a successful durable write");
 
     const std::string content = read_file(std::string(dir) + "/defect_db.csv");
     expect_true(contains(content, "ts,frame_id,state,class_id,confidence,image_ref,object_name"),
@@ -364,6 +384,22 @@ void test_write_defect_log_writes_header_and_escapes_csv_fields() {
     expect_true(contains(content, "42,HAS_DEFECT,3,0.91"), "defect log writes event fields");
     expect_true(contains(content, "\"http://127.0.0.1:9333/3,abc\""), "image_ref is CSV escaped");
     expect_true(contains(content, "\"defect \"\"paper\"\" frame.jpg\""), "object_name quotes are escaped");
+}
+
+void test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory() {
+    char file_template[] = "/tmp/tapevision-log-file-XXXXXX";
+    const int fd = mkstemp(file_template);
+    expect_true(fd >= 0, "mkstemp creates a non-directory lake path");
+    close(fd);
+
+    const bool written =
+        write_defect_log(43,
+                         0.92f,
+                         4,
+                         "http://127.0.0.1:9333/4,abc",
+                         "defect_frame_43.jpg",
+                         file_template);
+    expect_true(!written, "defect log reports failure for a non-directory lake path");
 }
 
 void test_pending_defect_store_persists_failed_upload_for_retry() {
@@ -397,6 +433,7 @@ int main() {
     test_blocking_queue_rejects_zero_capacity();
     test_blocking_queue_supports_move_only_non_default_constructible_items();
     test_blocking_queue_pop_false_preserves_destination();
+    test_blocking_queue_drop_oldest_preserves_newest_items();
     test_blocking_queue_releasing_pop_returns_pool_item_before_waiting();
     test_detection_confidence_must_be_strictly_above_threshold();
     test_frame_configuration_validation_reports_geometry_and_pool_limits();
@@ -404,6 +441,7 @@ int main() {
     test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
     test_write_defect_log_writes_header_and_escapes_csv_fields();
+    test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory();
     test_pending_defect_store_persists_failed_upload_for_retry();
     std::cout << "app_config_event_logger_test passed" << std::endl;
     return 0;
