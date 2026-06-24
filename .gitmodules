@@ -1,0 +1,8 @@
+[submodule "edge_node/tensorrtx"]
+	path = edge_node/tensorrtx
+	url = https://github.com/wang-xinyu/tensorrtx.git
+	ignore = dirty
+[submodule "edge_node/cpp-httplib"]
+	path = edge_node/cpp-httplib
+	url = https://github.com/yhirose/cpp-httplib.git
+	ignore = dirty

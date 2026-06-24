@@ -10,8 +10,6 @@ Testing/
 
 # Vendored/runtime dependencies and generated data
 third_party/
-edge_node/tensorrtx/
-edge_node/cpp-httplib/
 
 # Local storage service data
 central_cloud/demo_data/
