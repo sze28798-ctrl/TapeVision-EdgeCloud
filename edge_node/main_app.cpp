@@ -8,6 +8,7 @@
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -381,17 +382,32 @@ int main() {
                                      config.frame_pool_capacity,
                                      static_cast<uint64_t>(kMaxInputImageSize),
                                      kMaxFramePoolBytes);
-    if (frame_validation.error == FrameConfigError::PixelLimitExceeded) {
-        std::cerr << "[Config] frame geometry " << config.frame_width << "x" << config.frame_height
-                  << " requires " << frame_validation.frame_pixels
-                  << " pixels, exceeding TensorRT preprocess limit "
-                  << kMaxInputImageSize << std::endl;
-        return 1;
+    switch (frame_validation.error) {
+        case FrameConfigError::None:
+            break;
+        case FrameConfigError::InvalidInput:
+            std::cerr << "[Config] frame width, height, and pool capacity must be positive" << std::endl;
+            return 1;
+        case FrameConfigError::ArithmeticOverflow:
+            std::cerr << "[Config] frame pool size calculation exceeds uint64_t capacity" << std::endl;
+            return 1;
+        case FrameConfigError::PixelLimitExceeded:
+            std::cerr << "[Config] frame geometry " << config.frame_width << "x" << config.frame_height
+                      << " requires " << frame_validation.frame_pixels
+                      << " pixels, exceeding TensorRT preprocess limit "
+                      << kMaxInputImageSize << std::endl;
+            return 1;
+        case FrameConfigError::PoolBudgetExceeded:
+            std::cerr << "[Config] frame pool requires " << frame_validation.frame_pool_bytes
+                      << " bytes, exceeding startup budget " << kMaxFramePoolBytes << " bytes" << std::endl;
+            return 1;
     }
 
-    if (frame_validation.error == FrameConfigError::PoolBudgetExceeded) {
-        std::cerr << "[Config] frame pool requires " << frame_validation.frame_pool_bytes
-                  << " bytes, exceeding startup budget " << kMaxFramePoolBytes << " bytes" << std::endl;
+    std::chrono::steady_clock::duration frame_interval;
+    try {
+        frame_interval = frame_interval_for_fps(config.frame_fps);
+    } catch (const std::invalid_argument& error) {
+        std::cerr << "[Config] invalid frame FPS: " << error.what() << std::endl;
         return 1;
     }
 
@@ -429,8 +445,6 @@ int main() {
         }
 
         uint64_t frame_id = 0;
-        const std::chrono::steady_clock::duration frame_interval =
-            frame_interval_for_fps(config.frame_fps);
         while (g_running.load(std::memory_order_acquire)) {
             const auto frame_begin = std::chrono::steady_clock::now();
             watchdog.kick_watchdog("mock_camera");

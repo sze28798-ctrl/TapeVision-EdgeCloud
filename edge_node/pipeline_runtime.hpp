@@ -4,8 +4,10 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <queue>
+#include <stdexcept>
 #include <utility>
 
 inline bool passes_defect_threshold(float confidence, float threshold) {
@@ -14,6 +16,8 @@ inline bool passes_defect_threshold(float confidence, float threshold) {
 
 enum class FrameConfigError {
     None,
+    InvalidInput,
+    ArithmeticOverflow,
     PixelLimitExceeded,
     PoolBudgetExceeded
 };
@@ -27,19 +31,51 @@ struct FrameConfigValidation {
     uint64_t frame_pool_bytes;
 };
 
+namespace pipeline_runtime_detail {
+
+inline bool checked_multiply(uint64_t lhs, uint64_t rhs, uint64_t* result) {
+    if (lhs != 0 && rhs > std::numeric_limits<uint64_t>::max() / lhs) {
+        *result = std::numeric_limits<uint64_t>::max();
+        return false;
+    }
+    *result = lhs * rhs;
+    return true;
+}
+
+}  // namespace pipeline_runtime_detail
+
 inline FrameConfigValidation validate_frame_configuration(int frame_width,
                                                           int frame_height,
                                                           std::size_t frame_pool_capacity,
                                                           uint64_t max_frame_pixels,
                                                           uint64_t max_frame_pool_bytes) {
-    const uint64_t frame_pixels =
-        static_cast<uint64_t>(frame_width) * static_cast<uint64_t>(frame_height);
+    if (frame_width <= 0 || frame_height <= 0 || frame_pool_capacity == 0) {
+        return FrameConfigValidation(FrameConfigError::InvalidInput, 0, 0);
+    }
+
+    uint64_t frame_pixels = 0;
+    if (!pipeline_runtime_detail::checked_multiply(static_cast<uint64_t>(frame_width),
+                                                   static_cast<uint64_t>(frame_height),
+                                                   &frame_pixels)) {
+        return FrameConfigValidation(
+            FrameConfigError::ArithmeticOverflow,
+            std::numeric_limits<uint64_t>::max(),
+            std::numeric_limits<uint64_t>::max());
+    }
     if (frame_pixels > max_frame_pixels) {
         return FrameConfigValidation(FrameConfigError::PixelLimitExceeded, frame_pixels, 0);
     }
 
-    const uint64_t frame_pool_bytes =
-        frame_pixels * 3ULL * static_cast<uint64_t>(frame_pool_capacity);
+    uint64_t frame_bytes = 0;
+    uint64_t frame_pool_bytes = 0;
+    if (!pipeline_runtime_detail::checked_multiply(frame_pixels, 3ULL, &frame_bytes) ||
+        !pipeline_runtime_detail::checked_multiply(
+            frame_bytes, static_cast<uint64_t>(frame_pool_capacity), &frame_pool_bytes)) {
+        return FrameConfigValidation(
+            FrameConfigError::ArithmeticOverflow,
+            frame_pixels,
+            std::numeric_limits<uint64_t>::max());
+    }
     if (frame_pool_bytes > max_frame_pool_bytes) {
         return FrameConfigValidation(
             FrameConfigError::PoolBudgetExceeded, frame_pixels, frame_pool_bytes);
@@ -49,6 +85,9 @@ inline FrameConfigValidation validate_frame_configuration(int frame_width,
 }
 
 inline std::chrono::steady_clock::duration frame_interval_for_fps(int frame_fps) {
+    if (frame_fps <= 0) {
+        throw std::invalid_argument("frame FPS must be greater than zero");
+    }
     return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::nanoseconds(1000000000LL / frame_fps));
 }
@@ -90,7 +129,10 @@ public:
     }
 
     bool pop(T& item) {
-        item = T();
+        // Release resources owned by the previous value before waiting for another item.
+        {
+            T previous_item(std::move(item));
+        }
         std::unique_lock<std::mutex> lock(mutex_);
         cv_not_empty_.wait(lock, [this]() { return closed_ || !queue_.empty(); });
         if (queue_.empty()) {

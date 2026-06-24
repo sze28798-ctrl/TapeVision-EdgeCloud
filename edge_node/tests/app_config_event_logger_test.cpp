@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <sys/stat.h>
@@ -64,12 +66,54 @@ struct PooledTestContext {
         return *this;
     }
 
+    ~PooledTestContext() {
+        if (item && previous_release_observed) {
+            item.reset();
+            previous_release_observed->store(true, std::memory_order_release);
+        }
+    }
+
     PooledTestContext(const PooledTestContext&) = delete;
     PooledTestContext& operator=(const PooledTestContext&) = delete;
 
     ItemPtr item;
     std::atomic<bool>* previous_release_observed;
 };
+
+class MoveOnlyNonDefaultContext {
+public:
+    explicit MoveOnlyNonDefaultContext(int value) : value_(value) {}
+
+    MoveOnlyNonDefaultContext(MoveOnlyNonDefaultContext&& other) noexcept
+        : value_(other.value_) {
+        other.value_ = -1;
+    }
+
+    MoveOnlyNonDefaultContext& operator=(MoveOnlyNonDefaultContext&& other) noexcept {
+        value_ = other.value_;
+        other.value_ = -1;
+        return *this;
+    }
+
+    MoveOnlyNonDefaultContext(const MoveOnlyNonDefaultContext&) = delete;
+    MoveOnlyNonDefaultContext& operator=(const MoveOnlyNonDefaultContext&) = delete;
+
+    int value() const {
+        return value_;
+    }
+
+private:
+    int value_;
+};
+
+void test_blocking_queue_supports_move_only_non_default_constructible_items() {
+    BlockingQueue<MoveOnlyNonDefaultContext> queue(1);
+    expect_true(queue.push(MoveOnlyNonDefaultContext(42)), "non-default item enters queue");
+
+    MoveOnlyNonDefaultContext item(7);
+    expect_true(queue.pop(item), "non-default item leaves queue");
+    expect_true(item.value() == 42, "pop move-assigns the queued value");
+}
 
 void test_blocking_queue_releases_previous_item_before_waiting_for_next() {
     ObjectPoolBuffer<int> pool(1);
@@ -139,6 +183,32 @@ void test_frame_configuration_validation_reports_geometry_and_pool_limits() {
         validate_frame_configuration(1920, 1080, 100U, max_pixels, max_pool_bytes);
     expect_true(oversized_pool.error == FrameConfigError::PoolBudgetExceeded,
                 "validation rejects eager frame pool above memory budget");
+
+    const FrameConfigValidation invalid_width =
+        validate_frame_configuration(0, 1080, 1U, max_pixels, max_pool_bytes);
+    expect_true(invalid_width.error == FrameConfigError::InvalidInput,
+                "validation rejects nonpositive frame width");
+
+    const FrameConfigValidation invalid_height =
+        validate_frame_configuration(1920, -1, 1U, max_pixels, max_pool_bytes);
+    expect_true(invalid_height.error == FrameConfigError::InvalidInput,
+                "validation rejects nonpositive frame height");
+
+    const FrameConfigValidation invalid_capacity =
+        validate_frame_configuration(1920, 1080, 0U, max_pixels, max_pool_bytes);
+    expect_true(invalid_capacity.error == FrameConfigError::InvalidInput,
+                "validation rejects zero frame pool capacity");
+
+    const FrameConfigValidation overflow =
+        validate_frame_configuration(std::numeric_limits<int>::max(),
+                                     std::numeric_limits<int>::max(),
+                                     std::numeric_limits<std::size_t>::max(),
+                                     std::numeric_limits<uint64_t>::max(),
+                                     std::numeric_limits<uint64_t>::max());
+    expect_true(overflow.error == FrameConfigError::ArithmeticOverflow,
+                "validation reports frame pool byte overflow");
+    expect_true(overflow.frame_pool_bytes == std::numeric_limits<uint64_t>::max(),
+                "overflowing frame pool bytes are saturated");
 }
 
 void test_frame_interval_preserves_sub_millisecond_precision() {
@@ -146,6 +216,24 @@ void test_frame_interval_preserves_sub_millisecond_precision() {
     const std::chrono::microseconds interval_us =
         std::chrono::duration_cast<std::chrono::microseconds>(interval);
     expect_true(interval_us.count() == 4166, "240 FPS interval retains sub-millisecond precision");
+}
+
+void test_frame_interval_rejects_nonpositive_fps() {
+    bool negative_rejected = false;
+    try {
+        frame_interval_for_fps(-1);
+    } catch (const std::invalid_argument&) {
+        negative_rejected = true;
+    }
+    expect_true(negative_rejected, "negative FPS is rejected");
+
+    bool zero_rejected = false;
+    try {
+        frame_interval_for_fps(0);
+    } catch (const std::invalid_argument&) {
+        zero_rejected = true;
+    }
+    expect_true(zero_rejected, "zero FPS is rejected");
 }
 
 void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
@@ -274,10 +362,12 @@ void test_pending_defect_store_persists_failed_upload_for_retry() {
 }  // namespace
 
 int main() {
+    test_blocking_queue_supports_move_only_non_default_constructible_items();
     test_blocking_queue_releases_previous_item_before_waiting_for_next();
     test_detection_confidence_must_be_strictly_above_threshold();
     test_frame_configuration_validation_reports_geometry_and_pool_limits();
     test_frame_interval_preserves_sub_millisecond_precision();
+    test_frame_interval_rejects_nonpositive_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
     test_write_defect_log_writes_header_and_escapes_csv_fields();
     test_pending_defect_store_persists_failed_upload_for_retry();
