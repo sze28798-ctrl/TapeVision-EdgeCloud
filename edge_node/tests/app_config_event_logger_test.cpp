@@ -115,7 +115,16 @@ void test_blocking_queue_supports_move_only_non_default_constructible_items() {
     expect_true(item.value() == 42, "pop move-assigns the queued value");
 }
 
-void test_blocking_queue_releases_previous_item_before_waiting_for_next() {
+void test_blocking_queue_pop_false_preserves_destination() {
+    BlockingQueue<MoveOnlyNonDefaultContext> queue(1);
+    queue.close();
+
+    MoveOnlyNonDefaultContext item(7);
+    expect_true(!queue.pop(item), "closed empty queue returns false");
+    expect_true(item.value() == 7, "pop false leaves destination unchanged");
+}
+
+void test_blocking_queue_releasing_pop_returns_pool_item_before_waiting() {
     ObjectPoolBuffer<int> pool(1);
     BlockingQueue<PooledTestContext> queue(1);
     ObjectPoolBuffer<int>::Ptr item = pool.acquire();
@@ -128,9 +137,9 @@ void test_blocking_queue_releases_previous_item_before_waiting_for_next() {
     std::atomic<bool> second_pop_starting(false);
     std::thread consumer([&]() {
         PooledTestContext context;
-        first_pop_complete.store(queue.pop(context), std::memory_order_release);
+        first_pop_complete.store(queue.pop_releasing_previous(context), std::memory_order_release);
         second_pop_starting.store(true, std::memory_order_release);
-        queue.pop(context);
+        queue.pop_releasing_previous(context);
     });
 
     const std::chrono::steady_clock::time_point start_deadline =
@@ -216,9 +225,14 @@ void test_frame_interval_preserves_sub_millisecond_precision() {
     const std::chrono::microseconds interval_us =
         std::chrono::duration_cast<std::chrono::microseconds>(interval);
     expect_true(interval_us.count() == 4166, "240 FPS interval retains sub-millisecond precision");
+
+    const std::chrono::nanoseconds max_fps_interval =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            frame_interval_for_fps(1000000000));
+    expect_true(max_fps_interval.count() == 1, "one billion FPS retains a one nanosecond interval");
 }
 
-void test_frame_interval_rejects_nonpositive_fps() {
+void test_frame_interval_rejects_unrepresentable_fps() {
     bool negative_rejected = false;
     try {
         frame_interval_for_fps(-1);
@@ -234,6 +248,14 @@ void test_frame_interval_rejects_nonpositive_fps() {
         zero_rejected = true;
     }
     expect_true(zero_rejected, "zero FPS is rejected");
+
+    bool excessive_rejected = false;
+    try {
+        frame_interval_for_fps(1000000001);
+    } catch (const std::invalid_argument&) {
+        excessive_rejected = true;
+    }
+    expect_true(excessive_rejected, "FPS above nanosecond resolution is rejected");
 }
 
 void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
@@ -363,11 +385,12 @@ void test_pending_defect_store_persists_failed_upload_for_retry() {
 
 int main() {
     test_blocking_queue_supports_move_only_non_default_constructible_items();
-    test_blocking_queue_releases_previous_item_before_waiting_for_next();
+    test_blocking_queue_pop_false_preserves_destination();
+    test_blocking_queue_releasing_pop_returns_pool_item_before_waiting();
     test_detection_confidence_must_be_strictly_above_threshold();
     test_frame_configuration_validation_reports_geometry_and_pool_limits();
     test_frame_interval_preserves_sub_millisecond_precision();
-    test_frame_interval_rejects_nonpositive_fps();
+    test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
     test_write_defect_log_writes_header_and_escapes_csv_fields();
     test_pending_defect_store_persists_failed_upload_for_retry();

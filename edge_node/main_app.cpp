@@ -505,7 +505,7 @@ int main() {
 
     std::thread infer_thread([&]() {
         FrameContext ctx;
-        while (infer_queue.pop(ctx)) {
+        while (infer_queue.pop_releasing_previous(ctx)) {
             watchdog.kick_watchdog("trt_inference");
             const auto infer_begin = std::chrono::steady_clock::now();
             ctx.detections = detector.infer(*ctx.frame);
@@ -554,7 +554,7 @@ int main() {
 
     std::thread storage_thread([&]() {
         FrameContext ctx;
-        while (storage_queue.pop(ctx)) {
+        while (storage_queue.pop_releasing_previous(ctx)) {
             watchdog.kick_watchdog("async_storage");
             if (ctx.state == FrameState::HasDefect && ctx.frame) {
                 std::ostringstream object_name;

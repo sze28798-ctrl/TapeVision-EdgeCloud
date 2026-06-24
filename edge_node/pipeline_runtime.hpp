@@ -33,6 +33,8 @@ struct FrameConfigValidation {
 
 namespace pipeline_runtime_detail {
 
+constexpr int64_t kNanosecondsPerSecond = 1000000000LL;
+
 inline bool checked_multiply(uint64_t lhs, uint64_t rhs, uint64_t* result) {
     if (lhs != 0 && rhs > std::numeric_limits<uint64_t>::max() / lhs) {
         *result = std::numeric_limits<uint64_t>::max();
@@ -85,11 +87,11 @@ inline FrameConfigValidation validate_frame_configuration(int frame_width,
 }
 
 inline std::chrono::steady_clock::duration frame_interval_for_fps(int frame_fps) {
-    if (frame_fps <= 0) {
-        throw std::invalid_argument("frame FPS must be greater than zero");
+    if (frame_fps <= 0 || frame_fps > pipeline_runtime_detail::kNanosecondsPerSecond) {
+        throw std::invalid_argument("frame FPS must be between 1 and 1000000000");
     }
     return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::nanoseconds(1000000000LL / frame_fps));
+        std::chrono::nanoseconds(pipeline_runtime_detail::kNanosecondsPerSecond / frame_fps));
 }
 
 template <typename T>
@@ -129,10 +131,6 @@ public:
     }
 
     bool pop(T& item) {
-        // Release resources owned by the previous value before waiting for another item.
-        {
-            T previous_item(std::move(item));
-        }
         std::unique_lock<std::mutex> lock(mutex_);
         cv_not_empty_.wait(lock, [this]() { return closed_ || !queue_.empty(); });
         if (queue_.empty()) {
@@ -142,6 +140,13 @@ public:
         queue_.pop();
         cv_not_full_.notify_one();
         return true;
+    }
+
+    bool pop_releasing_previous(T& item) {
+        {
+            T previous_item(std::move(item));
+        }
+        return pop(item);
     }
 
     void close() {
