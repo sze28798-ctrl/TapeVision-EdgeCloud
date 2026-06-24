@@ -94,6 +94,12 @@ inline std::chrono::steady_clock::duration frame_interval_for_fps(int frame_fps)
         std::chrono::nanoseconds(pipeline_runtime_detail::kNanosecondsPerSecond / frame_fps));
 }
 
+enum class QueuePopResult {
+    Item,
+    Timeout,
+    Closed
+};
+
 template <typename T>
 class BlockingQueue {
 public:
@@ -151,6 +157,29 @@ public:
             T previous_item(std::move(item));
         }
         return pop(item);
+    }
+
+    template <typename Rep, typename Period>
+    QueuePopResult pop_releasing_previous_for(
+        T& item,
+        const std::chrono::duration<Rep, Period>& timeout) {
+        {
+            T previous_item(std::move(item));
+        }
+
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!cv_not_empty_.wait_for(
+                lock, timeout, [this]() { return closed_ || !queue_.empty(); })) {
+            return QueuePopResult::Timeout;
+        }
+        if (queue_.empty()) {
+            return QueuePopResult::Closed;
+        }
+
+        item = std::move(queue_.front());
+        queue_.pop();
+        cv_not_full_.notify_one();
+        return QueuePopResult::Item;
     }
 
     void close() {

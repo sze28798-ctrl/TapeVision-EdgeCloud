@@ -195,6 +195,28 @@ void test_blocking_queue_releasing_pop_returns_pool_item_before_waiting() {
                 "blocking pop releases the previous context before waiting for another item");
 }
 
+void test_blocking_queue_timed_pop_reports_timeout_and_closed() {
+    BlockingQueue<MoveOnlyNonDefaultContext> queue(1);
+    MoveOnlyNonDefaultContext item(7);
+
+    const QueuePopResult timeout_result =
+        queue.pop_releasing_previous_for(item, std::chrono::milliseconds(5));
+    expect_true(timeout_result == QueuePopResult::Timeout,
+                "timed pop reports an idle queue timeout");
+
+    expect_true(queue.push(MoveOnlyNonDefaultContext(42)), "timed pop test queues an item");
+    const QueuePopResult item_result =
+        queue.pop_releasing_previous_for(item, std::chrono::milliseconds(5));
+    expect_true(item_result == QueuePopResult::Item, "timed pop reports a queued item");
+    expect_true(item.value() == 42, "timed pop move-assigns the queued value");
+
+    queue.close();
+    const QueuePopResult closed_result =
+        queue.pop_releasing_previous_for(item, std::chrono::milliseconds(5));
+    expect_true(closed_result == QueuePopResult::Closed,
+                "timed pop reports a closed empty queue");
+}
+
 void test_detection_confidence_must_be_strictly_above_threshold() {
     expect_true(!passes_defect_threshold(0.79f, 0.80f), "confidence below threshold is rejected");
     expect_true(!passes_defect_threshold(0.80f, 0.80f), "confidence equal to threshold is rejected");
@@ -540,6 +562,7 @@ int main() {
     test_blocking_queue_pop_false_preserves_destination();
     test_blocking_queue_drop_oldest_preserves_newest_items();
     test_blocking_queue_releasing_pop_returns_pool_item_before_waiting();
+    test_blocking_queue_timed_pop_reports_timeout_and_closed();
     test_detection_confidence_must_be_strictly_above_threshold();
     test_frame_configuration_validation_reports_geometry_and_pool_limits();
     test_frame_interval_preserves_sub_millisecond_precision();

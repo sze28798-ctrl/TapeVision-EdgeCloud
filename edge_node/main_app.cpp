@@ -580,8 +580,16 @@ int main() {
 
     std::thread storage_thread([&]() {
         FrameContext ctx;
-        while (storage_queue.pop_releasing_previous(ctx)) {
+        while (true) {
+            const QueuePopResult pop_result =
+                storage_queue.pop_releasing_previous_for(ctx, std::chrono::milliseconds(500));
             watchdog.kick_watchdog("async_storage");
+            if (pop_result == QueuePopResult::Timeout) {
+                continue;
+            }
+            if (pop_result == QueuePopResult::Closed) {
+                break;
+            }
             if (ctx.state == FrameState::HasDefect && ctx.frame) {
                 std::ostringstream object_name;
                 object_name << "defect_" << timestamp_string() << "_frame_" << ctx.frame_id << ".jpg";
