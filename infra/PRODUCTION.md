@@ -78,6 +78,9 @@ For a realistic deployment, set:
 - `JUICEFS_BUCKET` to MinIO/S3.
 - `JUICEFS_ACCESS_KEY` and `JUICEFS_SECRET_KEY` to object storage credentials.
 - `TV_SEAWEED_DATA_DIR` to a dedicated data disk, not the source tree.
+- `TV_DEFECT_THRESHOLD` and `TV_DEFECT_CLASS_ID` to validation-set-calibrated detection policy.
+- `TV_FRAME_WIDTH`, `TV_FRAME_HEIGHT` and `TV_FRAME_FPS` to the deployed input contract.
+- `TV_FRAME_POOL_CAPACITY`, `TV_INFER_QUEUE_CAPACITY` and `TV_STORAGE_QUEUE_CAPACITY` to memory and latency budgets.
 
 The local SQLite/file JuiceFS mode remains useful for development, but it is not the production story.
 
@@ -127,4 +130,6 @@ In production, use dedicated disks and retention policies:
 - JuiceFS metadata: Redis
 - JuiceFS data blocks: MinIO/S3
 
-The C++ program writes only `image_ref` into JuiceFS; evidence image bytes stay in SeaweedFS.
+Normal evidence images are stored in SeaweedFS, while `defect_db.csv` is written under `TV_LAKE_PATH`. If upload or CSV persistence fails, evidence images and metadata are temporarily stored under `${TV_LAKE_PATH}/pending_defects/`; this is JuiceFS-backed when the path is mounted and a local fallback otherwise.
+
+The retry worker removes a pending event only after both the object upload and CSV write succeed. Recovery is at least once rather than exactly once, so failures around upload, CSV append or cleanup can produce duplicate objects or event rows.

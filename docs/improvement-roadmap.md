@@ -28,5 +28,5 @@
 ## 代码结构
 
 - 将 `main_app.cpp` 拆分为 capture、inference、storage、metrics 四个模块。
-- 把 `BlockingQueue` 提取成可测试的通用组件。
+- 为上传、CSV 写入和 pending 清理之间的恢复状态机增加可注入依赖与端到端故障测试。
 - 明确 `cuda_pipeline.cu` 的定位：接入主链路或移动到实验目录。

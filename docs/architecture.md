@@ -13,7 +13,7 @@ flowchart LR
     G --> H[绘制证据图]
     H --> I[SeaweedFS]
     I --> J[JuiceFS 中的 defect_db.csv]
-    H --> K[上传失败 pending_defects]
+    H --> K[TV_LAKE_PATH 下的 pending_defects]
     K --> L[后台重试]
     L --> I
 ```
@@ -22,8 +22,8 @@ flowchart LR
 
 - `mock_camera`：读取视频帧，模拟工业相机连续输入，完成通道和尺寸归一化。
 - `trt_inference`：执行 TensorRT 推理，按 `TV_DEFECT_THRESHOLD` 和 `TV_DEFECT_CLASS_ID` 过滤结果。置信度必须严格大于阈值；类别默认值 `-1` 表示不限制类别。
-- `async_storage`：绘制证据图，上传 SeaweedFS，写事件索引。
-- `pending_retry_thread`：周期性重试本地 pending 缺陷事件。
+- `async_storage`：绘制证据图，把上传任务交给 uploader worker，并立即等待 `future.get()` 后写事件索引。它与推理线程解耦，但当前不是流水线级非阻塞上传。
+- `pending_retry_thread`：周期性重试 `TV_LAKE_PATH` 下的 pending 缺陷事件。
 - `WatchdogHandler`：监控关键线程是否长时间没有心跳。
 
 ## 背压策略
@@ -34,9 +34,10 @@ flowchart LR
 
 ## 存储策略
 
-- 图片二进制写入 SeaweedFS。
+- 正常路径中的图片二进制写入 SeaweedFS。
 - `defect_db.csv` 只记录时间、帧号、状态、类别、置信度、图片 URL 和对象名。
-- SeaweedFS 上传失败时，证据图和元数据写入 `pending_defects/`，后台线程恢复后补传。
+- 上传失败或 CSV 写入失败时，证据图和元数据写入 `${TV_LAKE_PATH}/pending_defects/`。`TV_LAKE_PATH` 是 JuiceFS 挂载点时 pending 数据由 JuiceFS 承载，否则写入本地 fallback 路径。
+- 后台重试只有在对象上传和 CSV 写入都成功后才删除 pending 文件。恢复语义是 at-least-once；上传、写 CSV 或清理边界上的失败可能产生重复对象或重复事件行。
 
 ## 配置入口
 

@@ -1,5 +1,7 @@
 # TapeVision Interview Portfolio and Engineering Hardening Design
 
+> Historical pre-implementation design snapshot from 2026-06-23. It preserves the original rationale and problem assessment; several items described below are resolved in the current repository. Use `README.md` and the current files under `docs/` for HEAD behavior.
+
 ## Purpose
 
 This project should become a credible campus-recruiting portfolio project for a 2024 internship reproduction. The positioning must stay honest: the internship scenario was real industrial defect inspection for electronic component packaging materials, the author's personal focus was paper tape, and this repository is a personal reproduction because the original production data and camera environment are unavailable.
@@ -9,13 +11,13 @@ The repository should be strong enough for two interview paths:
 - HR or resume screening can quickly understand the business background, personal contribution, and reproduction boundary.
 - Technical interviewers can inspect the code and see a coherent edge-side pipeline with configurable runtime behavior, tests, failure handling, and clear limits.
 
-## Current Problems
+## Historical Problems at Design Time
 
 The current code already has useful engineering content: a multi-threaded edge node, bounded queues, drop-oldest backpressure, an object pool for large frames, TensorRT inference, asynchronous evidence upload, local pending-event persistence, retry, runtime config, and tests for config/event logging/pending store behavior.
 
 The weak points are mostly credibility and maintainability:
 
-- `README.md` links to `docs/复现说明与运行证据.md`, but `docs/` is missing.
+- `README.md` had a broken documentation link and the intended `docs/` content was missing.
 - Several defaults contain machine-specific absolute paths under `/home/WD24301037/...`.
 - The defect threshold and class filtering policy are hard-coded in `main_app.cpp`.
 - Frame geometry, FPS, and queue sizes are hard-coded, so the runtime story is less convincing.
@@ -130,6 +132,6 @@ This pass will not:
 - Fully refactor `main_app.cpp` into many smaller classes.
 - Integrate `cuda_pipeline.cu` unless it can be done safely without changing detector behavior.
 
-## Open Risk
+## Historical Risk (Resolved)
 
-The workspace is not a normal Git repository because `.git` is empty. The design document and implementation can be written to disk, but committing changes is blocked until the repository is initialized or restored.
+At design time, the workspace was not a normal Git repository because `.git` was empty, so commits were blocked. This is resolved in HEAD: the root repository is valid and changes are committed normally.

@@ -25,7 +25,9 @@ flowchart LR
     E -- yes --> G[Storage queue]
     G --> H[Draw evidence overlay]
     H --> I[SeaweedFS hot object store]
-    I --> J[defect_db.csv in JuiceFS mount]
+    I --> J[defect_db.csv under TV_LAKE_PATH]
+    H --> K[pending_defects under TV_LAKE_PATH]
+    K --> I
 ```
 
 ## Key Modules
@@ -35,7 +37,7 @@ flowchart LR
 - `edge_node/event_logger.hpp` / `edge_node/event_logger.cpp`: timestamp generation, mount-point detection and defect event CSV writing.
 - `edge_node/object_pool_buffer.hpp`: fixed-capacity frame object pool to reduce large `cv::Mat` allocation churn.
 - `edge_node/pipeline_runtime.hpp`: tested threshold, frame-validation, pacing and bounded-queue policies used by the pipeline.
-- `edge_node/stream_uploader.cpp`: asynchronous SeaweedFS upload worker.
+- `edge_node/stream_uploader.cpp`: worker-backed SeaweedFS uploader used by the storage and retry threads.
 - `edge_node/watchdog_handler.cpp`: thread liveness monitoring.
 - `infra/`: local and production-style service scripts for JuiceFS, Redis, MinIO and SeaweedFS.
 
@@ -46,21 +48,34 @@ flowchart LR
 3. When inference falls behind, the queue drops the oldest pending frame to keep latency bounded.
 4. The inference thread runs a TensorRT YOLOv8 engine and filters detections by the configured confidence threshold and optional defect class.
 5. Defect frames are sent to the storage thread; normal frames only update metrics.
-6. The storage thread draws detection overlays, uploads evidence images to SeaweedFS and writes a lightweight event row to `defect_db.csv`.
-7. If SeaweedFS is unavailable, the evidence image and metadata are persisted under `pending_defects/` for retry.
-8. A retry thread periodically backfills pending events and removes local pending files after successful upload.
-9. JuiceFS is used as the POSIX-style shared mount for logs and indexes; image bytes remain in SeaweedFS after upload.
+6. The storage thread draws detection overlays, submits uploads to the uploader worker and waits for each result before writing a lightweight event row to `defect_db.csv`.
+7. If upload or event-log persistence fails, evidence and metadata are persisted under `${TV_LAKE_PATH}/pending_defects/`. This is JuiceFS-backed when `TV_LAKE_PATH` is mounted and a local fallback otherwise.
+8. A retry thread backfills pending events and removes pending files only after both the upload and CSV write succeed.
+9. Recovery is at least once: a retry after an upload or cleanup boundary can create duplicate objects or CSV rows. Normally evidence bytes stay in SeaweedFS; pending images may temporarily live under `TV_LAKE_PATH`.
 
 ## Build and Test
 
-From the repository root:
+CPU-only tests require a C++14 compiler, CMake, OpenCV and pthreads, but not CUDA, TensorRT or the Git submodules. From a fresh clone:
 
 ```bash
-cmake --build edge_node/build
-./edge_node/build/tapevision_edge_node_tests
+cmake -S edge_node -B edge_node/build-cpu -DTAPEVISION_BUILD_EDGE_NODE=OFF
+cmake --build edge_node/build-cpu
+ctest --test-dir edge_node/build-cpu --output-on-failure
 ```
 
-The test target covers configuration, event logging, pending-event persistence and the runtime threshold, frame-validation, pacing and queue-policy helpers. The full edge node binary requires the configured TensorRT engine, CUDA runtime, OpenCV and local storage services.
+These tests cover selected configuration, event-log, pending-store and runtime helper contracts, including strict threshold comparison, frame validation, pacing, pooled-frame release and drop-oldest queue behavior. They do not exercise integrated GPU inference, SeaweedFS upload or retry recovery end to end.
+
+The full edge node is enabled by default. Initialize the source submodules, install OpenCV and a CUDA toolkit, provide a compatible TensorRT installation, and configure its root:
+
+```bash
+git submodule update --init
+cmake -S edge_node -B edge_node/build \
+  -DTENSORRT_ROOT=/path/to/TensorRT
+cmake --build edge_node/build
+ctest --test-dir edge_node/build --output-on-failure
+```
+
+The repository does not include the TensorRT engine, model weights, production data or a supported input video. Provide the engine and video separately, then set `TV_ENGINE_PATH` and `TV_VIDEO_PATH`.
 
 ## Run Locally
 
@@ -116,8 +131,9 @@ This repository is a personal reproduction, not a copy of company data or produc
 ## Known Gaps
 
 - The repository does not include the original internship dataset.
+- Model weights, TensorRT engines and input videos are not distributed by the root repository.
 - The video input is a simulation of the production camera stream.
 - The confidence threshold and defect class policy are demo defaults and need validation-set calibration for production.
-- Failed SeaweedFS uploads are persisted locally and retried, but production still needs retention limits, alerting and richer retry policy controls.
+- Failed uploads or event-log writes are persisted under `TV_LAKE_PATH` and retried, but production still needs retention limits, alerting and richer retry policy controls.
 - `defect_db.csv` is a lightweight reproduction index, not a high-concurrency production database.
 - The TensorRT inference path currently uses batch-style APIs with one frame per inference call.

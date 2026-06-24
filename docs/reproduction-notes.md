@@ -22,8 +22,9 @@ TapeVision EdgeCloud 来源于 2024 年 5 月到 8 月实习期间接触的电�
 - TensorRT YOLOv8 engine 执行边缘侧推理。
 - 置信度阈值和缺陷类别策略已支持运行时配置：`TV_DEFECT_THRESHOLD` 默认 `0.80`，`TV_DEFECT_CLASS_ID` 默认 `-1`（不限制类别）。这两个默认值只用于演示，仍需基于验证集校准。
 - 缺陷证据图上传 SeaweedFS。
-- 轻量事件索引写入 JuiceFS 挂载目录下的 `defect_db.csv`。
-- 上传失败时落盘到 `pending_defects/` 并后台重试。
+- 轻量事件索引写入 `TV_LAKE_PATH` 下的 `defect_db.csv`；该路径挂载 JuiceFS 时由 JuiceFS 承载，否则写入本地 fallback。
+- 上传或 CSV 写入失败时落盘到 `${TV_LAKE_PATH}/pending_defects/` 并后台重试；该路径挂载 JuiceFS 时由 JuiceFS 承载，否则是本地 fallback。
+- pending 文件只在上传和 CSV 写入都成功后删除。恢复采用至少一次语义，故障边界上可能产生重复对象或事件行。
 
 ## 没有声称什么
 
