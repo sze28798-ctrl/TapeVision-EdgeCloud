@@ -237,7 +237,7 @@ public:
         for (std::size_t i = 0; i < res_batch[0].size(); ++i) {
             Detection& det = res_batch[0][i];
             const int class_id = static_cast<int>(det.class_id);
-            if (det.conf < defect_threshold_) {
+            if (det.conf <= defect_threshold_) {
                 continue;
             }
             if (defect_class_id_ >= 0 && class_id != defect_class_id_) {
