@@ -427,6 +427,43 @@ void test_pending_defect_store_persists_failed_upload_for_retry() {
     expect_true(store.load_pending(10).empty(), "pending event no longer appears after upload");
 }
 
+void test_pending_defect_store_keeps_metadata_when_image_cleanup_fails() {
+    char dir_template[] = "/tmp/tapevision-pending-cleanup-test-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates a pending cleanup temporary directory");
+
+    PendingDefectStore store(dir);
+    cv::Mat image(8, 8, CV_8UC3, cv::Scalar(30, 20, 10));
+    std::string error;
+
+    const bool saved = store.enqueue_failed_upload(
+        8, 0.87f, 3, "defect_frame_8.jpg", image, &error);
+    expect_true(saved, "pending event is persisted before cleanup failure: " + error);
+
+    const std::vector<PendingDefectEvent> pending = store.load_pending(10);
+    expect_true(pending.size() == 1, "pending cleanup test loads one event");
+    expect_true(unlink(pending[0].image_path.c_str()) == 0, "pending image is removed for failure setup");
+    expect_true(mkdir(pending[0].image_path.c_str(), 0755) == 0,
+                "pending image path is replaced with a directory");
+
+    const std::string blocker_path = pending[0].image_path + "/blocker";
+    std::ofstream blocker(blocker_path.c_str());
+    blocker << "keep directory non-empty";
+    blocker.close();
+    expect_true(static_cast<bool>(std::ifstream(blocker_path.c_str())),
+                "non-empty directory forces image removal failure");
+
+    const bool removed = store.mark_uploaded(pending[0], &error);
+    expect_true(!removed, "partial pending cleanup reports image removal failure");
+
+    struct stat metadata_stat;
+    expect_true(stat(pending[0].meta_path.c_str(), &metadata_stat) == 0,
+                "metadata remains after image cleanup failure");
+    const std::vector<PendingDefectEvent> remaining = store.load_pending(10);
+    expect_true(remaining.size() == 1, "failed cleanup event remains discoverable");
+    expect_true(remaining[0].frame_id == 8, "discoverable cleanup event preserves frame id");
+}
+
 }  // namespace
 
 int main() {
@@ -443,6 +480,7 @@ int main() {
     test_write_defect_log_writes_header_and_escapes_csv_fields();
     test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory();
     test_pending_defect_store_persists_failed_upload_for_retry();
+    test_pending_defect_store_keeps_metadata_when_image_cleanup_fails();
     std::cout << "app_config_event_logger_test passed" << std::endl;
     return 0;
 }

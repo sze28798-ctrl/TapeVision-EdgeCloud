@@ -201,15 +201,15 @@ std::vector<PendingDefectEvent> PendingDefectStore::load_pending(std::size_t max
 }
 
 bool PendingDefectStore::mark_uploaded(const PendingDefectEvent& event, std::string* error) const {
-    if (!event.meta_path.empty() && std::remove(event.meta_path.c_str()) != 0 && errno != ENOENT) {
-        if (error) {
-            *error = "failed to remove pending metadata: " + event.meta_path + ": " + std::strerror(errno);
-        }
-        return false;
-    }
     if (!event.image_path.empty() && std::remove(event.image_path.c_str()) != 0 && errno != ENOENT) {
         if (error) {
             *error = "failed to remove pending image: " + event.image_path + ": " + std::strerror(errno);
+        }
+        return false;
+    }
+    if (!event.meta_path.empty() && std::remove(event.meta_path.c_str()) != 0 && errno != ENOENT) {
+        if (error) {
+            *error = "failed to remove pending metadata: " + event.meta_path + ": " + std::strerror(errno);
         }
         return false;
     }
