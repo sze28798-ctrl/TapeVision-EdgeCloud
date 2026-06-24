@@ -87,6 +87,46 @@ bool has_suffix(const std::string& value, const std::string& suffix) {
            value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+void cleanup_completed_markers(const std::string& meta_dir) {
+    DIR* dir = opendir(meta_dir.c_str());
+    if (!dir) {
+        return;
+    }
+
+    while (true) {
+        struct dirent* entry = readdir(dir);
+        if (!entry) {
+            break;
+        }
+
+        const std::string name(entry->d_name);
+        if (!has_suffix(name, ".uploaded")) {
+            continue;
+        }
+
+        const std::string marker_path = path_join(meta_dir, name);
+        const std::map<std::string, std::string> meta = read_meta(marker_path);
+        const std::map<std::string, std::string>::const_iterator image_it = meta.find("image_path");
+        if (image_it == meta.end()) {
+            std::cerr << "[PendingStore] completed cleanup marker has no image_path: "
+                      << marker_path << std::endl;
+            continue;
+        }
+
+        if (std::remove(image_it->second.c_str()) != 0 && errno != ENOENT) {
+            std::cerr << "[PendingStore] failed to finish pending image cleanup: "
+                      << image_it->second << ": " << std::strerror(errno) << std::endl;
+            continue;
+        }
+        if (std::remove(marker_path.c_str()) != 0 && errno != ENOENT) {
+            std::cerr << "[PendingStore] failed to remove completed cleanup marker: "
+                      << marker_path << ": " << std::strerror(errno) << std::endl;
+        }
+    }
+
+    closedir(dir);
+}
+
 }  // namespace
 
 PendingDefectStore::PendingDefectStore(const std::string& lake_path)
@@ -158,6 +198,8 @@ bool PendingDefectStore::enqueue_failed_upload(uint64_t frame_id,
 
 std::vector<PendingDefectEvent> PendingDefectStore::load_pending(std::size_t max_events) const {
     std::vector<PendingDefectEvent> events;
+    cleanup_completed_markers(meta_dir_);
+
     DIR* dir = opendir(meta_dir_.c_str());
     if (!dir) {
         return events;
@@ -201,17 +243,41 @@ std::vector<PendingDefectEvent> PendingDefectStore::load_pending(std::size_t max
 }
 
 bool PendingDefectStore::mark_uploaded(const PendingDefectEvent& event, std::string* error) const {
-    if (!event.image_path.empty() && std::remove(event.image_path.c_str()) != 0 && errno != ENOENT) {
+    if (event.meta_path.empty()) {
+        if (!event.image_path.empty() && std::remove(event.image_path.c_str()) != 0 && errno != ENOENT) {
+            if (error) {
+                *error = "failed to remove pending image: " + event.image_path + ": " + std::strerror(errno);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    const std::string completed_meta_path = event.meta_path + ".uploaded";
+    if (std::rename(event.meta_path.c_str(), completed_meta_path.c_str()) != 0) {
         if (error) {
-            *error = "failed to remove pending image: " + event.image_path + ": " + std::strerror(errno);
+            *error = "failed to mark pending metadata uploaded: " + event.meta_path + ": " +
+                     std::strerror(errno);
         }
         return false;
     }
-    if (!event.meta_path.empty() && std::remove(event.meta_path.c_str()) != 0 && errno != ENOENT) {
+
+    if (!event.image_path.empty() && std::remove(event.image_path.c_str()) != 0 && errno != ENOENT) {
+        const int image_error = errno;
+        if (std::rename(completed_meta_path.c_str(), event.meta_path.c_str()) != 0) {
+            std::cerr << "[PendingStore] failed to restore pending metadata after image cleanup failure: "
+                      << completed_meta_path << ": " << std::strerror(errno) << std::endl;
+        }
         if (error) {
-            *error = "failed to remove pending metadata: " + event.meta_path + ": " + std::strerror(errno);
+            *error = "failed to remove pending image: " + event.image_path + ": " +
+                     std::strerror(image_error);
         }
         return false;
+    }
+
+    if (std::remove(completed_meta_path.c_str()) != 0 && errno != ENOENT) {
+        std::cerr << "[PendingStore] uploaded event is complete but cleanup marker remains: "
+                  << completed_meta_path << ": " << std::strerror(errno) << std::endl;
     }
     return true;
 }

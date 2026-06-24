@@ -464,6 +464,74 @@ void test_pending_defect_store_keeps_metadata_when_image_cleanup_fails() {
     expect_true(remaining[0].frame_id == 8, "discoverable cleanup event preserves frame id");
 }
 
+void test_pending_defect_store_preserves_image_when_cleanup_transition_fails() {
+    char dir_template[] = "/tmp/tapevision-pending-transition-test-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates a pending transition temporary directory");
+
+    PendingDefectStore store(dir);
+    cv::Mat image(8, 8, CV_8UC3, cv::Scalar(50, 40, 30));
+    std::string error;
+
+    const bool saved = store.enqueue_failed_upload(
+        9, 0.88f, 4, "defect_frame_9.jpg", image, &error);
+    expect_true(saved, "pending event is persisted before transition failure: " + error);
+
+    const std::vector<PendingDefectEvent> pending = store.load_pending(10);
+    expect_true(pending.size() == 1, "pending transition test loads one event");
+
+    PendingDefectEvent blocked = pending[0];
+    blocked.meta_path = std::string(dir) + "/blocked.pending";
+    std::ofstream blocked_meta(blocked.meta_path.c_str());
+    blocked_meta << "blocked transition";
+    blocked_meta.close();
+
+    const std::string collision_path = blocked.meta_path + ".uploaded";
+    expect_true(mkdir(collision_path.c_str(), 0755) == 0,
+                "cleanup marker collision directory is created");
+    std::ofstream collision_file((collision_path + "/blocker").c_str());
+    collision_file << "prevent rename replacement";
+    collision_file.close();
+
+    const bool removed = store.mark_uploaded(blocked, &error);
+    expect_true(!removed, "failed cleanup transition is reported");
+
+    struct stat image_stat;
+    expect_true(stat(blocked.image_path.c_str(), &image_stat) == 0,
+                "pending image remains when cleanup transition fails");
+    expect_true(store.load_pending(10).size() == 1,
+                "original pending event remains discoverable after transition failure");
+}
+
+void test_pending_defect_store_finishes_interrupted_completed_cleanup() {
+    char dir_template[] = "/tmp/tapevision-pending-completed-test-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates a completed cleanup temporary directory");
+
+    PendingDefectStore store(dir);
+    cv::Mat image(8, 8, CV_8UC3, cv::Scalar(70, 60, 50));
+    std::string error;
+
+    const bool saved = store.enqueue_failed_upload(
+        10, 0.89f, 5, "defect_frame_10.jpg", image, &error);
+    expect_true(saved, "pending event is persisted before interrupted cleanup: " + error);
+
+    const std::vector<PendingDefectEvent> pending = store.load_pending(10);
+    expect_true(pending.size() == 1, "completed cleanup test loads one event");
+    const std::string completed_meta_path = pending[0].meta_path + ".uploaded";
+    expect_true(rename(pending[0].meta_path.c_str(), completed_meta_path.c_str()) == 0,
+                "pending metadata is moved to completed cleanup marker");
+
+    expect_true(store.load_pending(10).empty(),
+                "completed cleanup marker is not returned as a pending upload");
+
+    struct stat path_stat;
+    expect_true(stat(pending[0].image_path.c_str(), &path_stat) != 0 && errno == ENOENT,
+                "interrupted completed cleanup removes the pending image");
+    expect_true(stat(completed_meta_path.c_str(), &path_stat) != 0 && errno == ENOENT,
+                "interrupted completed cleanup removes the marker");
+}
+
 }  // namespace
 
 int main() {
@@ -481,6 +549,8 @@ int main() {
     test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory();
     test_pending_defect_store_persists_failed_upload_for_retry();
     test_pending_defect_store_keeps_metadata_when_image_cleanup_fails();
+    test_pending_defect_store_preserves_image_when_cleanup_transition_fails();
+    test_pending_defect_store_finishes_interrupted_completed_cleanup();
     std::cout << "app_config_event_logger_test passed" << std::endl;
     return 0;
 }
