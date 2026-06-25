@@ -126,6 +126,7 @@ This repository is a personal reproduction, not a copy of company data or produc
 - [Reproduction notes](docs/reproduction-notes.md)
 - [Architecture](docs/architecture.md)
 - [Interview Q&A](docs/interview-qa.md)
+- [C++ backend interview guide](docs/cpp-backend-interview-guide.md)
 - [Improvement roadmap](docs/improvement-roadmap.md)
 
 ## Known Gaps
