@@ -6,7 +6,7 @@ DefectDecision decide_defect(const std::vector<DetectionBox>& detections,
     DefectDecision decision;
     for (std::size_t i = 0; i < detections.size(); ++i) {
         const DetectionBox& detection = detections[i];
-        if (detection.confidence <= threshold) {
+        if (!(detection.confidence > threshold)) {
             continue;
         }
         if (required_class_id >= 0 && detection.class_id != required_class_id) {

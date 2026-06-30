@@ -235,6 +235,17 @@ void test_defect_filter_uses_strict_threshold_and_class_policy() {
         decide_defect(detections, 0.80f, -1);
     expect_true(!equal_threshold.has_defect,
                 "confidence equal to threshold is rejected");
+    expect_true(equal_threshold.accepted_detections.empty(),
+                "rejected equal-threshold detections are not accepted");
+
+    std::vector<DetectionBox> nan_detections;
+    nan_detections.push_back(DetectionBox(
+        2, std::numeric_limits<float>::quiet_NaN(), cv::Rect(1, 2, 3, 4)));
+    const DefectDecision nan_confidence =
+        decide_defect(nan_detections, 0.80f, -1);
+    expect_true(!nan_confidence.has_defect, "nan confidence is rejected");
+    expect_true(nan_confidence.accepted_detections.empty(),
+                "nan confidence produces no accepted detections");
 
     detections.push_back(DetectionBox(2, 0.81f, cv::Rect(9, 10, 11, 12)));
     const DefectDecision any_class =
@@ -243,11 +254,15 @@ void test_defect_filter_uses_strict_threshold_and_class_policy() {
     expect_true(any_class.best_class_id == 2, "best accepted class is reported");
     expect_true(nearly_equal(any_class.best_confidence, 0.81f),
                 "best accepted confidence is reported");
+    expect_true(any_class.accepted_detections.size() == 1U,
+                "only above-threshold detections are accepted");
 
     const DefectDecision wrong_class =
         decide_defect(detections, 0.80f, 3);
     expect_true(!wrong_class.has_defect,
                 "detections from other classes are rejected");
+    expect_true(wrong_class.accepted_detections.empty(),
+                "wrong-class detections are not accepted");
 }
 
 void test_frame_configuration_validation_reports_geometry_and_pool_limits() {
