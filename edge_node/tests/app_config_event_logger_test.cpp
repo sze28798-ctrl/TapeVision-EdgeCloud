@@ -1,4 +1,7 @@
 #include "app_config.hpp"
+#include "defect_filter.hpp"
+#include "domain.hpp"
+#include "evidence_store.hpp"
 #include "event_logger.hpp"
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
@@ -223,6 +226,30 @@ void test_detection_confidence_must_be_strictly_above_threshold() {
     expect_true(passes_defect_threshold(0.81f, 0.80f), "confidence above threshold is accepted");
 }
 
+void test_defect_filter_uses_strict_threshold_and_class_policy() {
+    std::vector<DetectionBox> detections;
+    detections.push_back(DetectionBox(0, 0.80f, cv::Rect(1, 2, 3, 4)));
+    detections.push_back(DetectionBox(2, 0.79f, cv::Rect(5, 6, 7, 8)));
+
+    const DefectDecision equal_threshold =
+        decide_defect(detections, 0.80f, -1);
+    expect_true(!equal_threshold.has_defect,
+                "confidence equal to threshold is rejected");
+
+    detections.push_back(DetectionBox(2, 0.81f, cv::Rect(9, 10, 11, 12)));
+    const DefectDecision any_class =
+        decide_defect(detections, 0.80f, -1);
+    expect_true(any_class.has_defect, "confidence above threshold is accepted");
+    expect_true(any_class.best_class_id == 2, "best accepted class is reported");
+    expect_true(nearly_equal(any_class.best_confidence, 0.81f),
+                "best accepted confidence is reported");
+
+    const DefectDecision wrong_class =
+        decide_defect(detections, 0.80f, 3);
+    expect_true(!wrong_class.has_defect,
+                "detections from other classes are rejected");
+}
+
 void test_frame_configuration_validation_reports_geometry_and_pool_limits() {
     const uint64_t max_pixels = 4000000ULL;
     const uint64_t max_pool_bytes = 512ULL * 1024ULL * 1024ULL;
@@ -312,8 +339,6 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     setenv("TV_VIDEO_PATH", "/tmp/tapevision/video.mp4", 1);
     setenv("TV_ENGINE_PATH", "/tmp/tapevision/model.engine", 1);
     setenv("TV_LAKE_PATH", "/tmp/tapevision/lake", 1);
-    setenv("TV_SEAWEED_MASTER_HOST", "10.0.0.7", 1);
-    setenv("TV_SEAWEED_MASTER_PORT", "not-a-port", 1);
     setenv("TV_LOOP_VIDEO", "yes", 1);
     setenv("TV_DEFECT_THRESHOLD", "0.73", 1);
     setenv("TV_DEFECT_CLASS_ID", "2", 1);
@@ -329,8 +354,6 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     expect_true(config.video_path == "/tmp/tapevision/video.mp4", "video path comes from environment");
     expect_true(config.engine_path == "/tmp/tapevision/model.engine", "engine path comes from environment");
     expect_true(config.lake_path == "/tmp/tapevision/lake", "lake path comes from environment");
-    expect_true(config.seaweed_master_host == "10.0.0.7", "SeaweedFS host comes from environment");
-    expect_true(config.seaweed_master_port == kSeaweedMasterPort, "invalid port falls back to default");
     expect_true(config.loop_video_input, "yes parses as true");
     expect_true(nearly_equal(config.defect_threshold, 0.73f), "defect threshold comes from environment");
     expect_true(config.defect_class_id == 2, "defect class id comes from environment");
@@ -373,8 +396,6 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     unsetenv("TV_VIDEO_PATH");
     unsetenv("TV_ENGINE_PATH");
     unsetenv("TV_LAKE_PATH");
-    unsetenv("TV_SEAWEED_MASTER_HOST");
-    unsetenv("TV_SEAWEED_MASTER_PORT");
     unsetenv("TV_LOOP_VIDEO");
     unsetenv("TV_DEFECT_THRESHOLD");
     unsetenv("TV_DEFECT_CLASS_ID");
@@ -424,7 +445,28 @@ void test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory() {
     expect_true(!written, "defect log reports failure for a non-directory lake path");
 }
 
-void test_pending_defect_store_persists_failed_upload_for_retry() {
+void test_evidence_store_writes_image_under_lake_path() {
+    char dir_template[] = "/tmp/tapevision-evidence-test-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates an evidence-store temporary directory");
+
+    EvidenceStore store(dir);
+    cv::Mat image(8, 8, CV_8UC3, cv::Scalar(100, 80, 60));
+    std::string error;
+
+    const EvidenceWriteResult result =
+        store.write_evidence_image("nested/defect frame 11.jpg", image, &error);
+
+    expect_true(result.ok, "evidence image is written under lake path: " + error);
+    expect_true(result.image_ref == "evidence/defect_frame_11.jpg",
+                "evidence ref is a stable relative path");
+    expect_true(result.image_path.find("/evidence/defect_frame_11.jpg") != std::string::npos,
+                "evidence path points under evidence directory");
+    expect_true(static_cast<bool>(std::ifstream(result.image_path.c_str())),
+                "evidence image exists on disk");
+}
+
+void test_pending_defect_store_persists_failed_storage_for_retry() {
     char dir_template[] = "/tmp/tapevision-pending-test-XXXXXX";
     char* dir = mkdtemp(dir_template);
     expect_true(dir != nullptr, "mkdtemp creates a pending-store temporary directory");
@@ -433,8 +475,8 @@ void test_pending_defect_store_persists_failed_upload_for_retry() {
     cv::Mat image(8, 8, CV_8UC3, cv::Scalar(10, 20, 30));
     std::string error;
 
-    const bool saved = store.enqueue_failed_upload(7, 0.86f, 2, "defect_frame_7.jpg", image, &error);
-    expect_true(saved, "failed upload is persisted locally: " + error);
+    const bool saved = store.enqueue_failed_storage(7, 0.86f, 2, "defect_frame_7.jpg", image, &error);
+    expect_true(saved, "failed storage is persisted locally: " + error);
 
     const std::vector<PendingDefectEvent> pending = store.load_pending(10);
     expect_true(pending.size() == 1, "one pending event can be loaded");
@@ -444,9 +486,9 @@ void test_pending_defect_store_persists_failed_upload_for_retry() {
     expect_true(pending[0].image_path.find("pending_defects/images/defect_frame_7.jpg") != std::string::npos,
                 "pending event points to local evidence image");
 
-    const bool removed = store.mark_uploaded(pending[0], &error);
-    expect_true(removed, "uploaded pending event is removed: " + error);
-    expect_true(store.load_pending(10).empty(), "pending event no longer appears after upload");
+    const bool removed = store.mark_recovered(pending[0], &error);
+    expect_true(removed, "recovered pending event is removed: " + error);
+    expect_true(store.load_pending(10).empty(), "pending event no longer appears after recovery");
 }
 
 void test_pending_defect_store_keeps_metadata_when_image_cleanup_fails() {
@@ -458,7 +500,7 @@ void test_pending_defect_store_keeps_metadata_when_image_cleanup_fails() {
     cv::Mat image(8, 8, CV_8UC3, cv::Scalar(30, 20, 10));
     std::string error;
 
-    const bool saved = store.enqueue_failed_upload(
+    const bool saved = store.enqueue_failed_storage(
         8, 0.87f, 3, "defect_frame_8.jpg", image, &error);
     expect_true(saved, "pending event is persisted before cleanup failure: " + error);
 
@@ -475,7 +517,7 @@ void test_pending_defect_store_keeps_metadata_when_image_cleanup_fails() {
     expect_true(static_cast<bool>(std::ifstream(blocker_path.c_str())),
                 "non-empty directory forces image removal failure");
 
-    const bool removed = store.mark_uploaded(pending[0], &error);
+    const bool removed = store.mark_recovered(pending[0], &error);
     expect_true(!removed, "partial pending cleanup reports image removal failure");
 
     struct stat metadata_stat;
@@ -495,7 +537,7 @@ void test_pending_defect_store_preserves_image_when_cleanup_transition_fails() {
     cv::Mat image(8, 8, CV_8UC3, cv::Scalar(50, 40, 30));
     std::string error;
 
-    const bool saved = store.enqueue_failed_upload(
+    const bool saved = store.enqueue_failed_storage(
         9, 0.88f, 4, "defect_frame_9.jpg", image, &error);
     expect_true(saved, "pending event is persisted before transition failure: " + error);
 
@@ -508,14 +550,14 @@ void test_pending_defect_store_preserves_image_when_cleanup_transition_fails() {
     blocked_meta << "blocked transition";
     blocked_meta.close();
 
-    const std::string collision_path = blocked.meta_path + ".uploaded";
+    const std::string collision_path = blocked.meta_path + ".recovered";
     expect_true(mkdir(collision_path.c_str(), 0755) == 0,
                 "cleanup marker collision directory is created");
     std::ofstream collision_file((collision_path + "/blocker").c_str());
     collision_file << "prevent rename replacement";
     collision_file.close();
 
-    const bool removed = store.mark_uploaded(blocked, &error);
+    const bool removed = store.mark_recovered(blocked, &error);
     expect_true(!removed, "failed cleanup transition is reported");
 
     struct stat image_stat;
@@ -534,18 +576,18 @@ void test_pending_defect_store_finishes_interrupted_completed_cleanup() {
     cv::Mat image(8, 8, CV_8UC3, cv::Scalar(70, 60, 50));
     std::string error;
 
-    const bool saved = store.enqueue_failed_upload(
+    const bool saved = store.enqueue_failed_storage(
         10, 0.89f, 5, "defect_frame_10.jpg", image, &error);
     expect_true(saved, "pending event is persisted before interrupted cleanup: " + error);
 
     const std::vector<PendingDefectEvent> pending = store.load_pending(10);
     expect_true(pending.size() == 1, "completed cleanup test loads one event");
-    const std::string completed_meta_path = pending[0].meta_path + ".uploaded";
+    const std::string completed_meta_path = pending[0].meta_path + ".recovered";
     expect_true(rename(pending[0].meta_path.c_str(), completed_meta_path.c_str()) == 0,
                 "pending metadata is moved to completed cleanup marker");
 
     expect_true(store.load_pending(10).empty(),
-                "completed cleanup marker is not returned as a pending upload");
+                "completed cleanup marker is not returned as pending storage");
 
     struct stat path_stat;
     expect_true(stat(pending[0].image_path.c_str(), &path_stat) != 0 && errno == ENOENT,
@@ -564,13 +606,15 @@ int main() {
     test_blocking_queue_releasing_pop_returns_pool_item_before_waiting();
     test_blocking_queue_timed_pop_reports_timeout_and_closed();
     test_detection_confidence_must_be_strictly_above_threshold();
+    test_defect_filter_uses_strict_threshold_and_class_policy();
     test_frame_configuration_validation_reports_geometry_and_pool_limits();
     test_frame_interval_preserves_sub_millisecond_precision();
     test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
     test_write_defect_log_writes_header_and_escapes_csv_fields();
     test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory();
-    test_pending_defect_store_persists_failed_upload_for_retry();
+    test_evidence_store_writes_image_under_lake_path();
+    test_pending_defect_store_persists_failed_storage_for_retry();
     test_pending_defect_store_keeps_metadata_when_image_cleanup_fails();
     test_pending_defect_store_preserves_image_when_cleanup_transition_fails();
     test_pending_defect_store_finishes_interrupted_completed_cleanup();

@@ -19,6 +19,8 @@ find_package(Threads REQUIRED)
 add_executable(tapevision_edge_node_tests
     tests/app_config_event_logger_test.cpp
     app_config.cpp
+    defect_filter.cpp
+    evidence_store.cpp
     event_logger.cpp
     pending_defect_store.cpp
 )
@@ -71,10 +73,11 @@ if(TAPEVISION_BUILD_EDGE_NODE)
     add_executable(tapevision_edge_node
         main_app.cpp
         app_config.cpp
+        defect_filter.cpp
+        evidence_store.cpp
         event_logger.cpp
         pending_defect_store.cpp
         cuda_pipeline.cu
-        stream_uploader.cpp
         watchdog_handler.cpp
         tensorrtx/yolov8/src/preprocess.cu
         tensorrtx/yolov8/src/postprocess.cpp
