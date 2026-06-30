@@ -16,6 +16,7 @@
 
 #include "app_config.hpp"
 #include "event_logger.hpp"
+#include "frame_source.hpp"
 #include "frame_preprocessor.hpp"
 #include "object_pool_buffer.hpp"
 #include "pipeline_runtime.hpp"
@@ -327,15 +328,7 @@ int main() {
     }
 
     std::thread camera_thread([&]() {
-        cv::VideoCapture cap(config.video_path);
-        if (!cap.isOpened()) {
-            std::cerr << "[Camera] failed to open video: " << config.video_path << std::endl;
-            g_running.store(false, std::memory_order_release);
-            infer_queue.close();
-            pool.shutdown();
-            return;
-        }
-
+        VideoFrameSource frame_source(config.video_path, config.loop_video_input);
         uint64_t frame_id = 0;
         while (g_running.load(std::memory_order_acquire)) {
             const auto frame_begin = std::chrono::steady_clock::now();
@@ -346,19 +339,24 @@ int main() {
                 break;
             }
 
-            if (!cap.read(*frame) || frame->empty()) {
-                if (!config.loop_video_input) {
-                    std::cerr << "[Camera] reached end of video: " << config.video_path << std::endl;
-                    g_running.store(false, std::memory_order_release);
-                    break;
-                }
-
-                cap.set(cv::CAP_PROP_POS_FRAMES, 0);
-                if (!cap.read(*frame) || frame->empty()) {
-                    std::cerr << "[Camera] failed to decode frame after rewind" << std::endl;
-                    g_running.store(false, std::memory_order_release);
-                    break;
-                }
+            std::string frame_error;
+            const FrameReadResult read_result = frame_source.read_next(*frame, &frame_error);
+            if (read_result == FrameReadResult::OpenFailed) {
+                std::cerr << "[Camera] " << frame_error << std::endl;
+                g_running.store(false, std::memory_order_release);
+                infer_queue.close();
+                pool.shutdown();
+                return;
+            }
+            if (read_result == FrameReadResult::EndOfStream) {
+                std::cerr << "[Camera] reached end of video: " << config.video_path << std::endl;
+                g_running.store(false, std::memory_order_release);
+                break;
+            }
+            if (read_result == FrameReadResult::DecodeFailed) {
+                std::cerr << "[Camera] " << frame_error << std::endl;
+                g_running.store(false, std::memory_order_release);
+                break;
             }
 
             std::string normalize_error;

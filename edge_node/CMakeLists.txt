@@ -22,6 +22,7 @@ add_executable(tapevision_edge_node_tests
     defect_filter.cpp
     evidence_store.cpp
     event_logger.cpp
+    frame_source.cpp
     frame_preprocessor.cpp
     pending_defect_store.cpp
     storage_service.cpp
@@ -78,6 +79,7 @@ if(TAPEVISION_BUILD_EDGE_NODE)
         defect_filter.cpp
         evidence_store.cpp
         event_logger.cpp
+        frame_source.cpp
         frame_preprocessor.cpp
         pending_defect_store.cpp
         storage_service.cpp

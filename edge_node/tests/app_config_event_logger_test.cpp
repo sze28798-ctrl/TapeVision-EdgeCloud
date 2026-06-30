@@ -3,6 +3,7 @@
 #include "domain.hpp"
 #include "evidence_store.hpp"
 #include "event_logger.hpp"
+#include "frame_source.hpp"
 #include "frame_preprocessor.hpp"
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
@@ -391,6 +392,18 @@ void test_frame_preprocessor_rejects_non_8_bit_depth() {
     expect_true(!ok, "non-8-bit frame is rejected");
     expect_true(contains(error, "8-bit") || contains(error, "depth"),
                 "non-8-bit frame error explains failure");
+}
+
+void test_video_frame_source_reports_open_failure() {
+    VideoFrameSource source("/tmp/tapevision-missing-video-file.mp4", false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult result = source.read_next(frame, &error);
+
+    expect_true(result == FrameReadResult::OpenFailed,
+                "missing video reports open failure");
+    expect_true(contains(error, "open video"), "open failure error is specific");
 }
 
 void test_frame_interval_preserves_sub_millisecond_precision() {
@@ -849,6 +862,7 @@ int main() {
     test_frame_preprocessor_rejects_invalid_target_size();
     test_frame_preprocessor_rejects_unsupported_channel_count();
     test_frame_preprocessor_rejects_non_8_bit_depth();
+    test_video_frame_source_reports_open_failure();
     test_frame_interval_preserves_sub_millisecond_precision();
     test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
