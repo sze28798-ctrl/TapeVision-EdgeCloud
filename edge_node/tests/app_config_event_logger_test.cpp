@@ -3,6 +3,7 @@
 #include "domain.hpp"
 #include "evidence_store.hpp"
 #include "event_logger.hpp"
+#include "frame_preprocessor.hpp"
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
 #include "pipeline_runtime.hpp"
@@ -310,6 +311,38 @@ void test_frame_configuration_validation_reports_geometry_and_pool_limits() {
                 "validation reports frame pool byte overflow");
     expect_true(overflow.frame_pool_bytes == std::numeric_limits<uint64_t>::max(),
                 "overflowing frame pool bytes are saturated");
+}
+
+void test_frame_preprocessor_converts_gray_to_bgr_and_resizes() {
+    cv::Mat gray(4, 5, CV_8UC1, cv::Scalar(120));
+    std::string error;
+
+    const bool ok = normalize_frame(gray, 8, 6, &error);
+
+    expect_true(ok, "gray frame normalizes successfully: " + error);
+    expect_true(gray.cols == 8 && gray.rows == 6, "gray frame is resized");
+    expect_true(gray.type() == CV_8UC3, "gray frame becomes BGR");
+}
+
+void test_frame_preprocessor_converts_bgra_to_bgr() {
+    cv::Mat bgra(3, 4, CV_8UC4, cv::Scalar(10, 20, 30, 255));
+    std::string error;
+
+    const bool ok = normalize_frame(bgra, 4, 3, &error);
+
+    expect_true(ok, "BGRA frame normalizes successfully: " + error);
+    expect_true(bgra.cols == 4 && bgra.rows == 3, "BGRA frame keeps configured size");
+    expect_true(bgra.type() == CV_8UC3, "BGRA frame becomes BGR");
+}
+
+void test_frame_preprocessor_rejects_empty_frame() {
+    cv::Mat empty;
+    std::string error;
+
+    const bool ok = normalize_frame(empty, 4, 3, &error);
+
+    expect_true(!ok, "empty frame is rejected");
+    expect_true(contains(error, "empty"), "empty frame error explains failure");
 }
 
 void test_frame_interval_preserves_sub_millisecond_precision() {
@@ -623,6 +656,9 @@ int main() {
     test_detection_confidence_must_be_strictly_above_threshold();
     test_defect_filter_uses_strict_threshold_and_class_policy();
     test_frame_configuration_validation_reports_geometry_and_pool_limits();
+    test_frame_preprocessor_converts_gray_to_bgr_and_resizes();
+    test_frame_preprocessor_converts_bgra_to_bgr();
+    test_frame_preprocessor_rejects_empty_frame();
     test_frame_interval_preserves_sub_millisecond_precision();
     test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
