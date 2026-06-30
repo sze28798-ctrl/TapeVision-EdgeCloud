@@ -1,10 +1,8 @@
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -13,18 +11,15 @@
 #include <thread>
 #include <vector>
 
-#include <dlfcn.h>
 #include <cuda_runtime_api.h>
-#include <opencv2/imgproc.hpp>
 #include <opencv2/opencv.hpp>
 
 #include "app_config.hpp"
-#include "evidence_store.hpp"
 #include "event_logger.hpp"
 #include "frame_preprocessor.hpp"
 #include "object_pool_buffer.hpp"
-#include "pending_defect_store.hpp"
 #include "pipeline_runtime.hpp"
+#include "storage_service.hpp"
 #include "tensorrtx/yolov8/include/cuda_utils.h"
 #include "tensorrtx/yolov8/include/logging.h"
 #include "tensorrtx/yolov8/include/postprocess.h"
@@ -41,17 +36,6 @@ std::atomic<bool> g_running(true);
 void handle_signal(int) {
     g_running.store(false, std::memory_order_release);
 }
-
-enum class FrameState {
-    Normal,
-    HasDefect
-};
-
-struct DetectionBox {
-    cv::Rect box;
-    float confidence;
-    int class_id;
-};
 
 struct FrameContext {
     typedef ObjectPoolBuffer<cv::Mat>::Ptr MatPtr;
@@ -272,124 +256,6 @@ private:
     bool initialized_;
 };
 
-void draw_defect_overlay(cv::Mat& image, const std::vector<DetectionBox>& detections) {
-    if (image.empty()) {
-        return;
-    }
-
-    const cv::Rect image_bounds(0, 0, image.cols, image.rows);
-    for (std::size_t i = 0; i < detections.size(); ++i) {
-        const cv::Rect box = detections[i].box & image_bounds;
-        if (box.empty()) {
-            continue;
-        }
-
-        cv::rectangle(image, box, cv::Scalar(0, 0, 255), 2);
-
-        std::ostringstream label;
-        label << "class " << detections[i].class_id << " "
-              << std::fixed << std::setprecision(2) << detections[i].confidence;
-        int baseline = 0;
-        const cv::Size label_size =
-            cv::getTextSize(label.str(), cv::FONT_HERSHEY_SIMPLEX, 0.6, 1, &baseline);
-        const int top = std::max(box.y, label_size.height + baseline + 4);
-        const cv::Rect label_bg(box.x,
-                                top - label_size.height - baseline - 4,
-                                std::min(label_size.width + 8, image.cols - box.x),
-                                label_size.height + baseline + 4);
-        cv::rectangle(image, label_bg, cv::Scalar(0, 0, 255), cv::FILLED);
-        cv::putText(image,
-                    label.str(),
-                    cv::Point(box.x + 4, top - baseline - 2),
-                    cv::FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    cv::Scalar(255, 255, 255),
-                    1);
-    }
-}
-
-int best_class_id(const std::vector<DetectionBox>& detections) {
-    int class_id = -1;
-    float confidence = -1.0f;
-    for (std::size_t i = 0; i < detections.size(); ++i) {
-        if (detections[i].confidence > confidence) {
-            confidence = detections[i].confidence;
-            class_id = detections[i].class_id;
-        }
-    }
-    return class_id;
-}
-
-bool persist_pending_defect(PendingDefectStore& pending_store,
-                            uint64_t frame_id,
-                            float confidence,
-                            int class_id,
-                            const std::string& object_name,
-                            const cv::Mat& evidence,
-                            PipelineMetrics& metrics) {
-    std::string error;
-    if (!pending_store.enqueue_failed_storage(
-            frame_id, confidence, class_id, object_name, evidence, &error)) {
-        std::cerr << "[PendingStore] failed to persist pending defect frame="
-                  << frame_id << ": " << error << std::endl;
-        return false;
-    }
-
-    metrics.pending_defects.fetch_add(1, std::memory_order_relaxed);
-    std::cerr << "[PendingStore] queued pending defect frame=" << frame_id
-              << " object=" << object_name << std::endl;
-    return true;
-}
-
-void retry_pending_defects(PendingDefectStore& pending_store,
-                           const EvidenceStore& evidence_store,
-                           const std::string& lake_path,
-                           PipelineMetrics& metrics,
-                           std::size_t max_events) {
-    const std::vector<PendingDefectEvent> pending = pending_store.load_pending(max_events);
-    for (std::size_t i = 0; i < pending.size(); ++i) {
-        const PendingDefectEvent& event = pending[i];
-        cv::Mat image = cv::imread(event.image_path, cv::IMREAD_COLOR);
-        if (image.empty()) {
-            std::cerr << "[PendingStore] failed to read pending evidence image: "
-                      << event.image_path << std::endl;
-            continue;
-        }
-
-        std::string error;
-        const EvidenceWriteResult stored =
-            evidence_store.write_evidence_image(event.object_name, image, &error);
-        if (!stored.ok) {
-            std::cerr << "[PendingStore] retry evidence write still failing for frame="
-                      << event.frame_id << " object=" << event.object_name
-                      << ": " << error << std::endl;
-            continue;
-        }
-
-        if (!write_defect_log(event.frame_id,
-                              event.confidence,
-                              event.class_id,
-                              stored.image_ref,
-                              event.object_name,
-                              lake_path)) {
-            std::cerr << "[PendingStore] evidence write succeeded but event log write failed for frame="
-                      << event.frame_id << "; keeping pending evidence for retry" << std::endl;
-            continue;
-        }
-
-        if (!pending_store.mark_recovered(event, &error)) {
-            std::cerr << "[PendingStore] recovered but failed to remove pending event: "
-                      << error << std::endl;
-            continue;
-        }
-
-        metrics.stored_defects.fetch_add(1, std::memory_order_relaxed);
-        metrics.recovered_defects.fetch_add(1, std::memory_order_relaxed);
-        std::cerr << "[PendingStore] recovered HAS_DEFECT frame=" << event.frame_id
-                  << " image_ref=" << stored.image_ref << std::endl;
-    }
-}
-
 }  // namespace
 
 int main() {
@@ -446,14 +312,13 @@ int main() {
     BlockingQueue<FrameContext> infer_queue(config.infer_queue_capacity);
     BlockingQueue<FrameContext> storage_queue(config.storage_queue_capacity);
     PipelineMetrics metrics;
-    PendingDefectStore pending_store(config.lake_path);
+    StorageService storage_service(config.lake_path);
     WatchdogHandler watchdog(3000);
     watchdog.register_thread("mock_camera");
     watchdog.register_thread("trt_inference");
     watchdog.register_thread("async_storage");
     watchdog.start();
 
-    EvidenceStore evidence_store(config.lake_path);
     TensorRTDefectDetector detector(config.engine_path, config.defect_threshold, config.defect_class_id);
     if (!detector.ready()) {
         std::cerr << "[Main] TensorRT detector initialization failed; shutting down" << std::endl;
@@ -570,12 +435,26 @@ int main() {
 
     std::thread pending_retry_thread([&]() {
         while (g_running.load(std::memory_order_acquire)) {
-            retry_pending_defects(pending_store, evidence_store, config.lake_path, metrics, 8);
+            const PendingRecoveryResult recovered = storage_service.retry_pending(8);
+            if (recovered.recovered > 0) {
+                metrics.stored_defects.fetch_add(recovered.recovered, std::memory_order_relaxed);
+                metrics.recovered_defects.fetch_add(recovered.recovered, std::memory_order_relaxed);
+                std::cerr << "[PendingStore] recovered pending defects="
+                          << recovered.recovered
+                          << " still_pending=" << recovered.still_pending << std::endl;
+            }
             for (int i = 0; i < 10 && g_running.load(std::memory_order_acquire); ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
         }
-        retry_pending_defects(pending_store, evidence_store, config.lake_path, metrics, 16);
+        const PendingRecoveryResult recovered = storage_service.retry_pending(16);
+        if (recovered.recovered > 0) {
+            metrics.stored_defects.fetch_add(recovered.recovered, std::memory_order_relaxed);
+            metrics.recovered_defects.fetch_add(recovered.recovered, std::memory_order_relaxed);
+            std::cerr << "[PendingStore] recovered pending defects="
+                      << recovered.recovered
+                      << " still_pending=" << recovered.still_pending << std::endl;
+        }
     });
 
     std::thread storage_thread([&]() {
@@ -594,50 +473,29 @@ int main() {
                 std::ostringstream object_name;
                 object_name << "defect_" << timestamp_string() << "_frame_" << ctx.frame_id << ".jpg";
 
-                cv::Mat evidence = ctx.frame->clone();
-                draw_defect_overlay(evidence, ctx.detections);
+                StorageRequest request;
+                request.frame_id = ctx.frame_id;
+                request.confidence = ctx.confidence;
+                request.object_name = object_name.str();
+                request.evidence = *ctx.frame;
+                request.detections = ctx.detections;
 
-                std::string error;
-                const EvidenceWriteResult stored =
-                    evidence_store.write_evidence_image(object_name.str(), evidence, &error);
-                if (!stored.ok) {
-                    std::cerr << "[Storage] evidence write failed for frame=" << ctx.frame_id
+                const StorageResult result = storage_service.store_defect(request);
+                if (!result.ok) {
+                    std::cerr << "[Storage] failed for frame=" << ctx.frame_id
                               << " object=" << object_name.str()
-                              << ": " << error
-                              << "; persisting pending evidence under TV_LAKE_PATH" << std::endl;
-                    persist_pending_defect(pending_store,
-                                           ctx.frame_id,
-                                           ctx.confidence,
-                                           best_class_id(ctx.detections),
-                                           object_name.str(),
-                                           evidence,
-                                           metrics);
-                    continue;
-                }
-
-                const int class_id = best_class_id(ctx.detections);
-                if (!write_defect_log(ctx.frame_id,
-                                      ctx.confidence,
-                                      class_id,
-                                      stored.image_ref,
-                                      object_name.str(),
-                                      config.lake_path)) {
-                    std::cerr << "[Storage] evidence write succeeded but event log write failed for frame="
-                              << ctx.frame_id
-                              << "; persisting pending evidence under TV_LAKE_PATH" << std::endl;
-                    persist_pending_defect(pending_store,
-                                           ctx.frame_id,
-                                           ctx.confidence,
-                                           class_id,
-                                           object_name.str(),
-                                           evidence,
-                                           metrics);
+                              << ": " << result.error << std::endl;
+                    if (result.pending_saved) {
+                        metrics.pending_defects.fetch_add(1, std::memory_order_relaxed);
+                        std::cerr << "[PendingStore] queued pending defect frame=" << ctx.frame_id
+                                  << " object=" << object_name.str() << std::endl;
+                    }
                     continue;
                 }
                 metrics.stored_defects.fetch_add(1, std::memory_order_relaxed);
                 std::cerr << "[Storage] HAS_DEFECT frame=" << ctx.frame_id
                           << " confidence=" << ctx.confidence
-                          << " image_ref=" << stored.image_ref << std::endl;
+                          << " image_ref=" << result.image_ref << std::endl;
             }
         }
     });

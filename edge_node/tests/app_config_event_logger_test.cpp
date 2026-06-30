@@ -7,6 +7,7 @@
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
 #include "pipeline_runtime.hpp"
+#include "storage_service.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -560,6 +561,76 @@ void test_evidence_store_writes_image_under_lake_path() {
                 "evidence image exists on disk");
 }
 
+void test_storage_service_writes_evidence_and_event_log() {
+    char dir_template[] = "/tmp/tapevision-storage-service-ok-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates storage-service directory");
+
+    StorageService storage(dir);
+    StorageRequest request;
+    request.frame_id = 11;
+    request.confidence = 0.91f;
+    request.class_id = 2;
+    request.object_name = "defect frame 11.jpg";
+    request.evidence = cv::Mat(8, 8, CV_8UC3, cv::Scalar(80, 90, 100));
+    request.detections.push_back(DetectionBox(2, 0.91f, cv::Rect(1, 1, 4, 4)));
+
+    const StorageResult result = storage.store_defect(request);
+
+    expect_true(result.ok, "storage service stores defect successfully: " + result.error);
+    expect_true(!result.pending_saved, "successful storage does not create pending event");
+    expect_true(result.image_ref == "evidence/defect_frame_11.jpg",
+                "storage returns evidence image ref");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/defect_db.csv").c_str())),
+                "storage writes defect_db.csv");
+    expect_true(storage.pending_count(10) == 0U, "no pending events remain after success");
+}
+
+void test_storage_service_persists_pending_when_evidence_write_fails() {
+    char file_template[] = "/tmp/tapevision-storage-service-file-XXXXXX";
+    int fd = mkstemp(file_template);
+    expect_true(fd >= 0, "mkstemp creates file path");
+    close(fd);
+
+    StorageService storage(file_template);
+    StorageRequest request;
+    request.frame_id = 12;
+    request.confidence = 0.92f;
+    request.class_id = 3;
+    request.object_name = "defect_frame_12.jpg";
+    request.evidence = cv::Mat(8, 8, CV_8UC3, cv::Scalar(20, 30, 40));
+
+    const StorageResult result = storage.store_defect(request);
+
+    expect_true(!result.ok, "storage reports evidence write failure");
+    expect_true(!result.pending_saved,
+                "pending cannot be saved when lake root is a file");
+    expect_true(contains(result.error, "evidence"),
+                "storage result names evidence step");
+}
+
+void test_storage_service_persists_pending_when_csv_write_fails() {
+    char dir_template[] = "/tmp/tapevision-storage-service-csv-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates CSV-failure directory");
+    expect_true(mkdir((std::string(dir) + "/defect_db.csv").c_str(), 0755) == 0,
+                "directory at defect_db.csv path forces CSV write failure");
+
+    StorageService storage(dir);
+    StorageRequest request;
+    request.frame_id = 13;
+    request.confidence = 0.93f;
+    request.class_id = 4;
+    request.object_name = "defect_frame_13.jpg";
+    request.evidence = cv::Mat(8, 8, CV_8UC3, cv::Scalar(40, 50, 60));
+
+    const StorageResult result = storage.store_defect(request);
+
+    expect_true(!result.ok, "storage reports CSV write failure");
+    expect_true(result.pending_saved, "CSV failure saves pending event");
+    expect_true(storage.pending_count(10) == 1U, "one pending event is discoverable");
+}
+
 void test_pending_defect_store_persists_failed_storage_for_retry() {
     char dir_template[] = "/tmp/tapevision-pending-test-XXXXXX";
     char* dir = mkdtemp(dir_template);
@@ -715,6 +786,9 @@ int main() {
     test_write_defect_log_writes_header_and_escapes_csv_fields();
     test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory();
     test_evidence_store_writes_image_under_lake_path();
+    test_storage_service_writes_evidence_and_event_log();
+    test_storage_service_persists_pending_when_evidence_write_fails();
+    test_storage_service_persists_pending_when_csv_write_fails();
     test_pending_defect_store_persists_failed_storage_for_retry();
     test_pending_defect_store_keeps_metadata_when_image_cleanup_fails();
     test_pending_defect_store_preserves_image_when_cleanup_transition_fails();

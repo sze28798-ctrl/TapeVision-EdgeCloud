@@ -24,6 +24,7 @@ add_executable(tapevision_edge_node_tests
     event_logger.cpp
     frame_preprocessor.cpp
     pending_defect_store.cpp
+    storage_service.cpp
 )
 
 target_include_directories(tapevision_edge_node_tests PRIVATE
@@ -79,6 +80,7 @@ if(TAPEVISION_BUILD_EDGE_NODE)
         event_logger.cpp
         frame_preprocessor.cpp
         pending_defect_store.cpp
+        storage_service.cpp
         cuda_pipeline.cu
         watchdog_handler.cpp
         tensorrtx/yolov8/src/preprocess.cu
