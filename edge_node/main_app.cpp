@@ -21,6 +21,7 @@
 #include "app_config.hpp"
 #include "evidence_store.hpp"
 #include "event_logger.hpp"
+#include "frame_preprocessor.hpp"
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
 #include "pipeline_runtime.hpp"
@@ -495,13 +496,12 @@ int main() {
                 }
             }
 
-            if (frame->channels() == 1) {
-                cv::cvtColor(*frame, *frame, cv::COLOR_GRAY2BGR);
-            } else if (frame->channels() == 4) {
-                cv::cvtColor(*frame, *frame, cv::COLOR_BGRA2BGR);
-            }
-            if (frame->cols != config.frame_width || frame->rows != config.frame_height || frame->type() != CV_8UC3) {
-                cv::resize(*frame, *frame, cv::Size(config.frame_width, config.frame_height));
+            std::string normalize_error;
+            if (!normalize_frame(*frame, config.frame_width, config.frame_height, &normalize_error)) {
+                std::cerr << "[Camera] failed to normalize frame "
+                          << (frame_id + 1) << ": " << normalize_error << std::endl;
+                g_running.store(false, std::memory_order_release);
+                break;
             }
 
             const uint64_t current_frame_id = ++frame_id;

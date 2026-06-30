@@ -322,6 +322,9 @@ void test_frame_preprocessor_converts_gray_to_bgr_and_resizes() {
     expect_true(ok, "gray frame normalizes successfully: " + error);
     expect_true(gray.cols == 8 && gray.rows == 6, "gray frame is resized");
     expect_true(gray.type() == CV_8UC3, "gray frame becomes BGR");
+    const cv::Vec3b pixel = gray.at<cv::Vec3b>(0, 0);
+    expect_true(pixel[0] == 120 && pixel[1] == 120 && pixel[2] == 120,
+                "gray frame value is copied into BGR channels");
 }
 
 void test_frame_preprocessor_converts_bgra_to_bgr() {
@@ -335,6 +338,17 @@ void test_frame_preprocessor_converts_bgra_to_bgr() {
     expect_true(bgra.type() == CV_8UC3, "BGRA frame becomes BGR");
 }
 
+void test_frame_preprocessor_accepts_matching_bgr_contract() {
+    cv::Mat bgr(3, 4, CV_8UC3, cv::Scalar(10, 20, 30));
+    std::string error;
+
+    const bool ok = normalize_frame(bgr, 4, 3, &error);
+
+    expect_true(ok, "matching BGR frame normalizes successfully: " + error);
+    expect_true(bgr.cols == 4 && bgr.rows == 3, "matching BGR frame keeps configured size");
+    expect_true(bgr.type() == CV_8UC3, "matching BGR frame keeps CV_8UC3 type");
+}
+
 void test_frame_preprocessor_rejects_empty_frame() {
     cv::Mat empty;
     std::string error;
@@ -343,6 +357,38 @@ void test_frame_preprocessor_rejects_empty_frame() {
 
     expect_true(!ok, "empty frame is rejected");
     expect_true(contains(error, "empty"), "empty frame error explains failure");
+}
+
+void test_frame_preprocessor_rejects_invalid_target_size() {
+    cv::Mat bgr(3, 4, CV_8UC3, cv::Scalar(10, 20, 30));
+    std::string error;
+
+    const bool ok = normalize_frame(bgr, 0, 3, &error);
+
+    expect_true(!ok, "invalid target size is rejected");
+    expect_true(contains(error, "positive") || contains(error, "size"),
+                "invalid target size error explains failure");
+}
+
+void test_frame_preprocessor_rejects_unsupported_channel_count() {
+    cv::Mat two_channel(3, 4, CV_8UC2, cv::Scalar(10, 20));
+    std::string error;
+
+    const bool ok = normalize_frame(two_channel, 4, 3, &error);
+
+    expect_true(!ok, "unsupported channel count is rejected");
+    expect_true(contains(error, "channel"), "unsupported channel count error explains failure");
+}
+
+void test_frame_preprocessor_rejects_non_8_bit_depth() {
+    cv::Mat high_depth(3, 4, CV_16UC3, cv::Scalar(1000, 2000, 3000));
+    std::string error;
+
+    const bool ok = normalize_frame(high_depth, 4, 3, &error);
+
+    expect_true(!ok, "non-8-bit frame is rejected");
+    expect_true(contains(error, "8-bit") || contains(error, "depth"),
+                "non-8-bit frame error explains failure");
 }
 
 void test_frame_interval_preserves_sub_millisecond_precision() {
@@ -658,7 +704,11 @@ int main() {
     test_frame_configuration_validation_reports_geometry_and_pool_limits();
     test_frame_preprocessor_converts_gray_to_bgr_and_resizes();
     test_frame_preprocessor_converts_bgra_to_bgr();
+    test_frame_preprocessor_accepts_matching_bgr_contract();
     test_frame_preprocessor_rejects_empty_frame();
+    test_frame_preprocessor_rejects_invalid_target_size();
+    test_frame_preprocessor_rejects_unsupported_channel_count();
+    test_frame_preprocessor_rejects_non_8_bit_depth();
     test_frame_interval_preserves_sub_millisecond_precision();
     test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();

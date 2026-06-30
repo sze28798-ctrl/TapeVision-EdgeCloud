@@ -19,6 +19,13 @@ bool normalize_frame(cv::Mat& frame,
         return false;
     }
 
+    if (frame.depth() != CV_8U) {
+        if (error) {
+            *error = "frame depth must be 8-bit";
+        }
+        return false;
+    }
+
     if (frame.channels() == 1) {
         cv::cvtColor(frame, frame, cv::COLOR_GRAY2BGR);
     } else if (frame.channels() == 4) {
@@ -32,9 +39,6 @@ bool normalize_frame(cv::Mat& frame,
 
     if (frame.cols != target_width || frame.rows != target_height || frame.type() != CV_8UC3) {
         cv::resize(frame, frame, cv::Size(target_width, target_height));
-    }
-    if (frame.type() != CV_8UC3) {
-        frame.convertTo(frame, CV_8UC3);
     }
     return true;
 }
