@@ -87,6 +87,18 @@ bool has_suffix(const std::string& value, const std::string& suffix) {
            value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+void cleanup_unpublished_pending(const std::string& image_path,
+                                 const std::string& tmp_meta_path) {
+    if (std::remove(image_path.c_str()) != 0 && errno != ENOENT) {
+        std::cerr << "[PendingStore] failed to remove unpublished pending image: "
+                  << image_path << ": " << std::strerror(errno) << std::endl;
+    }
+    if (std::remove(tmp_meta_path.c_str()) != 0 && errno != ENOENT) {
+        std::cerr << "[PendingStore] failed to remove unpublished pending metadata: "
+                  << tmp_meta_path << ": " << std::strerror(errno) << std::endl;
+    }
+}
+
 void cleanup_completed_markers(const std::string& meta_dir) {
     DIR* dir = opendir(meta_dir.c_str());
     if (!dir) {
@@ -170,6 +182,7 @@ bool PendingDefectStore::enqueue_failed_storage(uint64_t frame_id,
         if (error) {
             *error = "failed to write pending metadata: " + tmp_meta_path;
         }
+        cleanup_unpublished_pending(image_path, tmp_meta_path);
         return false;
     }
 
@@ -182,6 +195,8 @@ bool PendingDefectStore::enqueue_failed_storage(uint64_t frame_id,
         if (error) {
             *error = "failed to flush pending metadata: " + tmp_meta_path;
         }
+        out.close();
+        cleanup_unpublished_pending(image_path, tmp_meta_path);
         return false;
     }
     out.close();
@@ -190,6 +205,7 @@ bool PendingDefectStore::enqueue_failed_storage(uint64_t frame_id,
         if (error) {
             *error = "failed to publish pending metadata: " + meta_path + ": " + std::strerror(errno);
         }
+        cleanup_unpublished_pending(image_path, tmp_meta_path);
         return false;
     }
 

@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -587,12 +588,16 @@ void test_storage_service_writes_evidence_and_event_log() {
 }
 
 void test_storage_service_persists_pending_when_evidence_write_fails() {
-    char file_template[] = "/tmp/tapevision-storage-service-file-XXXXXX";
-    int fd = mkstemp(file_template);
-    expect_true(fd >= 0, "mkstemp creates file path");
+    char dir_template[] = "/tmp/tapevision-storage-service-evidence-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates evidence-failure directory");
+
+    const std::string evidence_blocker_path = std::string(dir) + "/evidence";
+    int fd = open(evidence_blocker_path.c_str(), O_CREAT | O_WRONLY, 0644);
+    expect_true(fd >= 0, "file at evidence path blocks evidence directory creation");
     close(fd);
 
-    StorageService storage(file_template);
+    StorageService storage(dir);
     StorageRequest request;
     request.frame_id = 12;
     request.confidence = 0.92f;
@@ -603,8 +608,9 @@ void test_storage_service_persists_pending_when_evidence_write_fails() {
     const StorageResult result = storage.store_defect(request);
 
     expect_true(!result.ok, "storage reports evidence write failure");
-    expect_true(!result.pending_saved,
-                "pending cannot be saved when lake root is a file");
+    expect_true(result.pending_saved,
+                "evidence failure saves pending event when lake root is valid");
+    expect_true(storage.pending_count(10) == 1U, "evidence failure pending event is discoverable");
     expect_true(contains(result.error, "evidence"),
                 "storage result names evidence step");
 }
@@ -631,6 +637,33 @@ void test_storage_service_persists_pending_when_csv_write_fails() {
     expect_true(storage.pending_count(10) == 1U, "one pending event is discoverable");
 }
 
+void test_storage_service_retry_pending_recovers_event() {
+    char dir_template[] = "/tmp/tapevision-storage-service-retry-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates retry directory");
+
+    PendingDefectStore pending_store(dir);
+    cv::Mat image(8, 8, CV_8UC3, cv::Scalar(90, 70, 50));
+    std::string error;
+    const bool saved = pending_store.enqueue_failed_storage(
+        14, 0.94f, 5, "defect_frame_14.jpg", image, &error);
+    expect_true(saved, "retry setup persists pending event: " + error);
+
+    StorageService storage(dir);
+    expect_true(storage.pending_count(10) == 1U, "pending event exists before retry");
+
+    const PendingRecoveryResult result = storage.retry_pending(10);
+
+    expect_true(result.attempted == 1U, "retry attempts one pending event");
+    expect_true(result.recovered == 1U, "retry recovers one pending event");
+    expect_true(result.still_pending == 0U, "retry leaves no event pending");
+    expect_true(storage.pending_count(10) == 0U, "pending count drops after retry");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/evidence/defect_frame_14.jpg").c_str())),
+                "retry writes evidence image");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/defect_db.csv").c_str())),
+                "retry writes defect_db.csv");
+}
+
 void test_pending_defect_store_persists_failed_storage_for_retry() {
     char dir_template[] = "/tmp/tapevision-pending-test-XXXXXX";
     char* dir = mkdtemp(dir_template);
@@ -654,6 +687,42 @@ void test_pending_defect_store_persists_failed_storage_for_retry() {
     const bool removed = store.mark_recovered(pending[0], &error);
     expect_true(removed, "recovered pending event is removed: " + error);
     expect_true(store.load_pending(10).empty(), "pending event no longer appears after recovery");
+}
+
+void test_pending_defect_store_cleans_image_when_metadata_publish_fails() {
+    char dir_template[] = "/tmp/tapevision-pending-publish-fail-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates publish-failure directory");
+
+    const std::string root_dir = std::string(dir) + "/pending_defects";
+    const std::string image_dir = root_dir + "/images";
+    const std::string meta_dir = root_dir + "/meta";
+    expect_true(mkdir(root_dir.c_str(), 0755) == 0, "pending root directory is created");
+    expect_true(mkdir(image_dir.c_str(), 0755) == 0, "pending image directory is created");
+    expect_true(mkdir(meta_dir.c_str(), 0755) == 0, "pending meta directory is created");
+
+    const std::string image_path = image_dir + "/defect_frame_15.jpg";
+    const std::string meta_path = meta_dir + "/defect_frame_15.jpg.pending";
+    const std::string tmp_meta_path = meta_path + ".tmp";
+    expect_true(mkdir(meta_path.c_str(), 0755) == 0,
+                "directory at metadata path blocks metadata publication");
+    std::ofstream blocker((meta_path + "/blocker").c_str());
+    blocker << "keep metadata directory non-empty";
+    blocker.close();
+
+    PendingDefectStore store(dir);
+    cv::Mat image(8, 8, CV_8UC3, cv::Scalar(15, 25, 35));
+    std::string error;
+
+    const bool saved = store.enqueue_failed_storage(
+        15, 0.95f, 6, "defect_frame_15.jpg", image, &error);
+
+    struct stat path_stat;
+    expect_true(!saved, "metadata publication failure is reported");
+    expect_true(stat(image_path.c_str(), &path_stat) != 0 && errno == ENOENT,
+                "pending image is removed after metadata publication failure");
+    expect_true(stat(tmp_meta_path.c_str(), &path_stat) != 0 && errno == ENOENT,
+                "temporary metadata is removed after publication failure");
 }
 
 void test_pending_defect_store_keeps_metadata_when_image_cleanup_fails() {
@@ -789,7 +858,9 @@ int main() {
     test_storage_service_writes_evidence_and_event_log();
     test_storage_service_persists_pending_when_evidence_write_fails();
     test_storage_service_persists_pending_when_csv_write_fails();
+    test_storage_service_retry_pending_recovers_event();
     test_pending_defect_store_persists_failed_storage_for_retry();
+    test_pending_defect_store_cleans_image_when_metadata_publish_fails();
     test_pending_defect_store_keeps_metadata_when_image_cleanup_fails();
     test_pending_defect_store_preserves_image_when_cleanup_transition_fails();
     test_pending_defect_store_finishes_interrupted_completed_cleanup();
