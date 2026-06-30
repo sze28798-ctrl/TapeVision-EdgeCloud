@@ -25,15 +25,15 @@ class PendingDefectStore {
 public:
     explicit PendingDefectStore(const std::string& lake_path);
 
-    bool enqueue_failed_upload(uint64_t frame_id,
-                               float confidence,
-                               int class_id,
-                               const std::string& object_name,
-                               const cv::Mat& image,
-                               std::string* error);
+    bool enqueue_failed_storage(uint64_t frame_id,
+                                float confidence,
+                                int class_id,
+                                const std::string& object_name,
+                                const cv::Mat& image,
+                                std::string* error);
 
     std::vector<PendingDefectEvent> load_pending(std::size_t max_events) const;
-    bool mark_uploaded(const PendingDefectEvent& event, std::string* error) const;
+    bool mark_recovered(const PendingDefectEvent& event, std::string* error) const;
 
     std::string root_dir() const;
 

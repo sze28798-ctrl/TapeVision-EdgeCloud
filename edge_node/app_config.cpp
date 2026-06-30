@@ -11,8 +11,6 @@ const char* const kVideoPath =
 const char* const kYoloV8EnginePath =
     "/home/WD24301037/TapeVision-EdgeCloud/edge_node/tensorrtx/yolov8/build/yolov8n.engine";
 const char* const kLakePath = "/home/WD24301037/TapeVision-EdgeCloud/central_cloud/mount_point";
-const char* const kSeaweedMasterHost = "127.0.0.1";
-const int kSeaweedMasterPort = 9333;
 const bool kLoopVideoInput = false;
 const float kDefectThreshold = 0.80f;
 const int kDefectClassId = -1;
@@ -116,8 +114,6 @@ AppConfig load_config() {
     config.video_path = env_or_default("TV_VIDEO_PATH", kVideoPath);
     config.engine_path = env_or_default("TV_ENGINE_PATH", kYoloV8EnginePath);
     config.lake_path = env_or_default("TV_LAKE_PATH", kLakePath);
-    config.seaweed_master_host = env_or_default("TV_SEAWEED_MASTER_HOST", kSeaweedMasterHost);
-    config.seaweed_master_port = env_int_or_default("TV_SEAWEED_MASTER_PORT", kSeaweedMasterPort, 1, 65535);
     config.loop_video_input = env_bool_or_default("TV_LOOP_VIDEO", kLoopVideoInput);
     config.defect_threshold = env_float_or_default("TV_DEFECT_THRESHOLD", kDefectThreshold, 0.0f, 1.0f);
     config.defect_class_id = env_int_or_default("TV_DEFECT_CLASS_ID", kDefectClassId, -1, 10000);
@@ -137,8 +133,6 @@ void log_config(const AppConfig& config) {
     std::cerr << "[Config] video_path=" << config.video_path << std::endl;
     std::cerr << "[Config] engine_path=" << config.engine_path << std::endl;
     std::cerr << "[Config] lake_path=" << config.lake_path << std::endl;
-    std::cerr << "[Config] seaweed_master=" << config.seaweed_master_host << ":"
-              << config.seaweed_master_port << std::endl;
     std::cerr << "[Config] loop_video_input=" << (config.loop_video_input ? "true" : "false") << std::endl;
     std::cerr << "[Config] defect_threshold=" << config.defect_threshold << std::endl;
     std::cerr << "[Config] defect_class_id=" << config.defect_class_id << std::endl;

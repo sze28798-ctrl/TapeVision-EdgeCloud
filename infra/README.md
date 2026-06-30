@@ -25,7 +25,6 @@ Use this for interview demos and architecture discussion.
 - Metadata: Redis
 - JuiceFS object storage: MinIO S3-compatible bucket
 - Mount point: `central_cloud/mount_point`
-- SeaweedFS remains the edge hot object store for defect evidence images.
 
 Run:
 
@@ -56,11 +55,12 @@ Then rerun:
 
 The production-facing story should be:
 
-- SeaweedFS stores high-frequency edge evidence images and video snippets as hot data.
-- JuiceFS stores shared lightweight logs, indexes and configuration files.
+- The C++ edge node writes evidence images to `TV_LAKE_PATH/evidence/`.
+- The C++ edge node writes the lightweight index to `TV_LAKE_PATH/defect_db.csv`.
+- JuiceFS provides the POSIX mount that makes those paths look like normal files.
 - Redis stores JuiceFS metadata.
 - MinIO/S3 stores JuiceFS file blocks.
-- `defect_db.csv` stores `image_ref` URLs that point to SeaweedFS objects, not image bytes.
+- `defect_db.csv` stores `image_ref` relative paths such as `evidence/defect_frame_42.jpg`, not image bytes.
 
 SQLite plus local file storage is only a development fallback.
 
@@ -71,8 +71,6 @@ See `PRODUCTION.md` for the systemd-based deployment template and `install_produ
 - `TV_VIDEO_PATH`
 - `TV_ENGINE_PATH`
 - `TV_LAKE_PATH`
-- `TV_SEAWEED_MASTER_HOST`
-- `TV_SEAWEED_MASTER_PORT`
 - `TV_LOOP_VIDEO`
 
 This lets production switch paths and service addresses without recompiling.

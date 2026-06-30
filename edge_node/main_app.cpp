@@ -19,11 +19,11 @@
 #include <opencv2/opencv.hpp>
 
 #include "app_config.hpp"
+#include "evidence_store.hpp"
 #include "event_logger.hpp"
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
 #include "pipeline_runtime.hpp"
-#include "stream_uploader.hpp"
 #include "tensorrtx/yolov8/include/cuda_utils.h"
 #include "tensorrtx/yolov8/include/logging.h"
 #include "tensorrtx/yolov8/include/postprocess.h"
@@ -327,7 +327,7 @@ bool persist_pending_defect(PendingDefectStore& pending_store,
                             const cv::Mat& evidence,
                             PipelineMetrics& metrics) {
     std::string error;
-    if (!pending_store.enqueue_failed_upload(
+    if (!pending_store.enqueue_failed_storage(
             frame_id, confidence, class_id, object_name, evidence, &error)) {
         std::cerr << "[PendingStore] failed to persist pending defect frame="
                   << frame_id << ": " << error << std::endl;
@@ -340,8 +340,8 @@ bool persist_pending_defect(PendingDefectStore& pending_store,
     return true;
 }
 
-void retry_pending_uploads(PendingDefectStore& pending_store,
-                           StreamUploader& uploader,
+void retry_pending_defects(PendingDefectStore& pending_store,
+                           const EvidenceStore& evidence_store,
                            const std::string& lake_path,
                            PipelineMetrics& metrics,
                            std::size_t max_events) {
@@ -355,28 +355,29 @@ void retry_pending_uploads(PendingDefectStore& pending_store,
             continue;
         }
 
-        std::future<UploadResult> upload_future = uploader.upload_defect_async(event.object_name, image);
-        const UploadResult upload = upload_future.get();
-        if (!upload.ok) {
-            std::cerr << "[PendingStore] retry upload still failing for frame="
-                      << event.frame_id << " object=" << event.object_name << std::endl;
+        std::string error;
+        const EvidenceWriteResult stored =
+            evidence_store.write_evidence_image(event.object_name, image, &error);
+        if (!stored.ok) {
+            std::cerr << "[PendingStore] retry evidence write still failing for frame="
+                      << event.frame_id << " object=" << event.object_name
+                      << ": " << error << std::endl;
             continue;
         }
 
         if (!write_defect_log(event.frame_id,
                               event.confidence,
                               event.class_id,
-                              upload.object_url,
+                              stored.image_ref,
                               event.object_name,
                               lake_path)) {
-            std::cerr << "[PendingStore] upload succeeded but event log write failed for frame="
+            std::cerr << "[PendingStore] evidence write succeeded but event log write failed for frame="
                       << event.frame_id << "; keeping pending evidence for retry" << std::endl;
             continue;
         }
 
-        std::string error;
-        if (!pending_store.mark_uploaded(event, &error)) {
-            std::cerr << "[PendingStore] uploaded but failed to remove pending event: "
+        if (!pending_store.mark_recovered(event, &error)) {
+            std::cerr << "[PendingStore] recovered but failed to remove pending event: "
                       << error << std::endl;
             continue;
         }
@@ -384,7 +385,7 @@ void retry_pending_uploads(PendingDefectStore& pending_store,
         metrics.stored_defects.fetch_add(1, std::memory_order_relaxed);
         metrics.recovered_defects.fetch_add(1, std::memory_order_relaxed);
         std::cerr << "[PendingStore] recovered HAS_DEFECT frame=" << event.frame_id
-                  << " image_ref=" << upload.object_url << std::endl;
+                  << " image_ref=" << stored.image_ref << std::endl;
     }
 }
 
@@ -451,11 +452,10 @@ int main() {
     watchdog.register_thread("async_storage");
     watchdog.start();
 
-    StreamUploader uploader(config.seaweed_master_host, config.seaweed_master_port, 2);
+    EvidenceStore evidence_store(config.lake_path);
     TensorRTDefectDetector detector(config.engine_path, config.defect_threshold, config.defect_class_id);
     if (!detector.ready()) {
         std::cerr << "[Main] TensorRT detector initialization failed; shutting down" << std::endl;
-        uploader.shutdown();
         watchdog.shutdown();
         return 1;
     }
@@ -570,12 +570,12 @@ int main() {
 
     std::thread pending_retry_thread([&]() {
         while (g_running.load(std::memory_order_acquire)) {
-            retry_pending_uploads(pending_store, uploader, config.lake_path, metrics, 8);
+            retry_pending_defects(pending_store, evidence_store, config.lake_path, metrics, 8);
             for (int i = 0; i < 10 && g_running.load(std::memory_order_acquire); ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
         }
-        retry_pending_uploads(pending_store, uploader, config.lake_path, metrics, 16);
+        retry_pending_defects(pending_store, evidence_store, config.lake_path, metrics, 16);
     });
 
     std::thread storage_thread([&]() {
@@ -597,11 +597,13 @@ int main() {
                 cv::Mat evidence = ctx.frame->clone();
                 draw_defect_overlay(evidence, ctx.detections);
 
-                std::future<UploadResult> upload_future = uploader.upload_defect_async(object_name.str(), evidence);
-                const UploadResult upload = upload_future.get();
-                if (!upload.ok) {
-                    std::cerr << "[Storage] SeaweedFS upload failed for frame=" << ctx.frame_id
+                std::string error;
+                const EvidenceWriteResult stored =
+                    evidence_store.write_evidence_image(object_name.str(), evidence, &error);
+                if (!stored.ok) {
+                    std::cerr << "[Storage] evidence write failed for frame=" << ctx.frame_id
                               << " object=" << object_name.str()
+                              << ": " << error
                               << "; persisting pending evidence under TV_LAKE_PATH" << std::endl;
                     persist_pending_defect(pending_store,
                                            ctx.frame_id,
@@ -617,10 +619,10 @@ int main() {
                 if (!write_defect_log(ctx.frame_id,
                                       ctx.confidence,
                                       class_id,
-                                      upload.object_url,
+                                      stored.image_ref,
                                       object_name.str(),
                                       config.lake_path)) {
-                    std::cerr << "[Storage] SeaweedFS upload succeeded but event log write failed for frame="
+                    std::cerr << "[Storage] evidence write succeeded but event log write failed for frame="
                               << ctx.frame_id
                               << "; persisting pending evidence under TV_LAKE_PATH" << std::endl;
                     persist_pending_defect(pending_store,
@@ -635,7 +637,7 @@ int main() {
                 metrics.stored_defects.fetch_add(1, std::memory_order_relaxed);
                 std::cerr << "[Storage] HAS_DEFECT frame=" << ctx.frame_id
                           << " confidence=" << ctx.confidence
-                          << " image_ref=" << upload.object_url << std::endl;
+                          << " image_ref=" << stored.image_ref << std::endl;
             }
         }
     });
@@ -661,7 +663,6 @@ int main() {
         pending_retry_thread.join();
     }
 
-    uploader.shutdown();
     watchdog.shutdown();
     std::cerr << "[Metrics] captured=" << metrics.captured.load(std::memory_order_relaxed)
               << " inferred=" << metrics.inferred.load(std::memory_order_relaxed)

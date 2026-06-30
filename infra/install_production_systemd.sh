@@ -32,7 +32,7 @@ sed -i "s/User=WD24301037/User=$INSTALL_USER/g; s/Group=WD24301037/Group=$INSTAL
 chmod +x "$ROOT_DIR"/infra/*.sh
 systemctl daemon-reload
 
-systemctl enable tapevision-redis tapevision-minio tapevision-seaweed tapevision-juicefs tapevision-edge-node
+systemctl enable tapevision-redis tapevision-minio tapevision-juicefs tapevision-edge-node
 
 echo "Installed TapeVision systemd units."
 echo "Review /etc/tapevision/tapevision.env before starting services."
@@ -51,8 +51,7 @@ if [[ "$START_SERVICES" == "true" ]]; then
 
   systemctl start tapevision-redis tapevision-minio
   "$ROOT_DIR/infra/bootstrap_juicefs_demo_realistic.sh" /etc/tapevision/tapevision.env
-  systemctl start tapevision-seaweed
   systemctl start tapevision-juicefs
   systemctl start tapevision-edge-node
-  systemctl status --no-pager tapevision-redis tapevision-minio tapevision-seaweed tapevision-juicefs tapevision-edge-node
+  systemctl status --no-pager tapevision-redis tapevision-minio tapevision-juicefs tapevision-edge-node
 fi

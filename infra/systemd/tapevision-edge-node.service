@@ -1,8 +1,8 @@
 [Unit]
 Description=TapeVision TensorRT edge inference node
-After=network-online.target tapevision-seaweed.service tapevision-juicefs.service
+After=network-online.target tapevision-juicefs.service
 Wants=network-online.target
-Requires=tapevision-seaweed.service tapevision-juicefs.service
+Requires=tapevision-juicefs.service
 
 [Service]
 Type=simple

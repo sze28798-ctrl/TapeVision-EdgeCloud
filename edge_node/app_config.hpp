@@ -6,8 +6,6 @@
 extern const char* const kVideoPath;
 extern const char* const kYoloV8EnginePath;
 extern const char* const kLakePath;
-extern const char* const kSeaweedMasterHost;
-extern const int kSeaweedMasterPort;
 extern const bool kLoopVideoInput;
 extern const float kDefectThreshold;
 extern const int kDefectClassId;
@@ -22,8 +20,6 @@ struct AppConfig {
     std::string video_path;
     std::string engine_path;
     std::string lake_path;
-    std::string seaweed_master_host;
-    int seaweed_master_port;
     bool loop_video_input;
     float defect_threshold;
     int defect_class_id;

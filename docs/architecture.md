@@ -11,8 +11,9 @@ flowchart LR
     E -- 否 --> F[只更新指标]
     E -- 是 --> G[有界存储队列]
     G --> H[绘制证据图]
-    H --> I[SeaweedFS]
-    I --> J[JuiceFS 中的 defect_db.csv]
+    H --> I[TV_LAKE_PATH/evidence]
+    I --> J[TV_LAKE_PATH/defect_db.csv]
+    J --> M[JuiceFS<br/>Redis 元数据 + MinIO 对象块]
     H --> K[TV_LAKE_PATH 下的 pending_defects]
     K --> L[后台重试]
     L --> I
@@ -22,7 +23,7 @@ flowchart LR
 
 - `mock_camera`：读取视频帧，模拟工业相机连续输入，完成通道和尺寸归一化。
 - `trt_inference`：执行 TensorRT 推理，按 `TV_DEFECT_THRESHOLD` 和 `TV_DEFECT_CLASS_ID` 过滤结果。置信度必须严格大于阈值；类别默认值 `-1` 表示不限制类别。
-- `async_storage`：绘制证据图，把上传任务交给 uploader worker，并立即等待 `future.get()` 后写事件索引。它与推理线程解耦，但当前不是流水线级非阻塞上传。
+- `async_storage`：绘制证据图，把图片写到 `TV_LAKE_PATH/evidence/`，再写事件索引。它与推理线程解耦，但存储线程内部按“写图片 -> 写 CSV”的顺序执行。
 - `pending_retry_thread`：周期性重试 `TV_LAKE_PATH` 下的 pending 缺陷事件。
 - `WatchdogHandler`：监控关键线程是否长时间没有心跳。
 
@@ -34,16 +35,17 @@ flowchart LR
 
 ## 存储策略
 
-- 正常路径中的图片二进制写入 SeaweedFS。
-- `defect_db.csv` 只记录时间、帧号、状态、类别、置信度、图片 URL 和对象名。
-- 上传失败或 CSV 写入失败时，证据图和元数据写入 `${TV_LAKE_PATH}/pending_defects/`。`TV_LAKE_PATH` 是 JuiceFS 挂载点时 pending 数据由 JuiceFS 承载，否则写入本地 fallback 路径。
-- 后台重试只有在对象上传和 CSV 写入都成功后才删除 pending 文件。恢复语义是 at-least-once；上传、写 CSV 或清理边界上的失败可能产生重复对象或重复事件行。
+- 正常路径中的图片二进制写入 `${TV_LAKE_PATH}/evidence/`。
+- `defect_db.csv` 只记录时间、帧号、状态、类别、置信度、图片相对路径和对象名。
+- `TV_LAKE_PATH` 如果挂载为 JuiceFS，那么图片和 CSV 最终由 Redis 保存元数据、由 MinIO/S3 保存文件块；如果没有挂载，就退化为普通本地目录。
+- 图片写入失败或 CSV 写入失败时，证据图和元数据写入 `${TV_LAKE_PATH}/pending_defects/`。
+- 后台重试只有在证据图片和 CSV 写入都成功后才删除 pending 文件。恢复语义是 at-least-once；写图片、写 CSV 或清理边界上的失败可能产生重复图片或重复事件行。
 
 ## 配置入口
 
 以下运行时环境变量均已实现：
 
-- 路径与服务：`TV_VIDEO_PATH`、`TV_ENGINE_PATH`、`TV_LAKE_PATH`、`TV_SEAWEED_MASTER_HOST`、`TV_SEAWEED_MASTER_PORT`、`TV_LOOP_VIDEO`。
+- 路径与运行模式：`TV_VIDEO_PATH`、`TV_ENGINE_PATH`、`TV_LAKE_PATH`、`TV_LOOP_VIDEO`。
 - 检测策略：`TV_DEFECT_THRESHOLD`（默认 `0.80`）、`TV_DEFECT_CLASS_ID`（默认 `-1`）。
 - 帧配置：`TV_FRAME_WIDTH`（默认 `1920`）、`TV_FRAME_HEIGHT`（默认 `1080`）、`TV_FRAME_FPS`（默认 `30`）。
 - 容量配置：`TV_FRAME_POOL_CAPACITY`（默认 `16`）、`TV_INFER_QUEUE_CAPACITY`（默认 `4`）、`TV_STORAGE_QUEUE_CAPACITY`（默认 `8`）。
