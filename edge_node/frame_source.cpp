@@ -36,9 +36,17 @@ FrameReadResult VideoFrameSource::read_next(cv::Mat& output, std::string* error)
         return FrameReadResult::EndOfStream;
     }
 
-    capture_.set(cv::CAP_PROP_POS_FRAMES, 0);
-    if (capture_.read(output) && !output.empty()) {
+    const bool rewound = capture_.set(cv::CAP_PROP_POS_FRAMES, 0);
+    const bool rewind_read = capture_.read(output);
+    if (rewind_read && !output.empty()) {
         return FrameReadResult::Frame;
+    }
+    if (!rewound || !rewind_read || output.empty()) {
+        capture_.release();
+        capture_.open(video_path_);
+        if (capture_.read(output) && !output.empty()) {
+            return FrameReadResult::Frame;
+        }
     }
     if (error) {
         *error = "failed to decode frame after rewind: " + video_path_;

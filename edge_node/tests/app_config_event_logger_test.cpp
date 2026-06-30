@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include <opencv2/core.hpp>
+#include <opencv2/videoio.hpp>
 
 namespace {
 
@@ -47,6 +48,49 @@ void expect_true(bool condition, const std::string& message) {
         std::exit(1);
     }
 }
+
+class TempVideoFile {
+public:
+    explicit TempVideoFile(int frame_count) {
+        char dir_template[] = "/tmp/tapevision-frame-source-XXXXXX";
+        char* dir = mkdtemp(dir_template);
+        expect_true(dir != nullptr, "mkdtemp creates a frame-source video directory");
+        dir_ = dir;
+        path_ = dir_ + "/video.avi";
+
+        cv::VideoWriter writer(path_,
+                               cv::VideoWriter::fourcc('M', 'J', 'P', 'G'),
+                               5.0,
+                               cv::Size(8, 8));
+        expect_true(writer.isOpened(), "VideoWriter opens temporary test video: " + path_);
+        for (int i = 0; i < frame_count; ++i) {
+            const int channel = 40 + i * 20;
+            cv::Mat frame(8, 8, CV_8UC3, cv::Scalar(channel, channel + 1, channel + 2));
+            writer.write(frame);
+        }
+        writer.release();
+    }
+
+    ~TempVideoFile() {
+        if (!path_.empty()) {
+            unlink(path_.c_str());
+        }
+        if (!dir_.empty()) {
+            rmdir(dir_.c_str());
+        }
+    }
+
+    TempVideoFile(const TempVideoFile&) = delete;
+    TempVideoFile& operator=(const TempVideoFile&) = delete;
+
+    const std::string& path() const {
+        return path_;
+    }
+
+private:
+    std::string dir_;
+    std::string path_;
+};
 
 struct PooledTestContext {
     typedef ObjectPoolBuffer<int>::Ptr ItemPtr;
@@ -404,6 +448,67 @@ void test_video_frame_source_reports_open_failure() {
     expect_true(result == FrameReadResult::OpenFailed,
                 "missing video reports open failure");
     expect_true(contains(error, "open video"), "open failure error is specific");
+}
+
+void test_video_frame_source_repeated_open_failure_stays_failed() {
+    VideoFrameSource source("/tmp/tapevision-missing-video-file.mp4", false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult first_result = source.read_next(frame, &error);
+    expect_true(first_result == FrameReadResult::OpenFailed,
+                "first missing video read reports open failure");
+
+    error.clear();
+    const FrameReadResult second_result = source.read_next(frame, &error);
+    expect_true(second_result == FrameReadResult::OpenFailed,
+                "second missing video read reports open failure again");
+    expect_true(contains(error, "open video"), "repeated open failure error is specific");
+}
+
+void test_video_frame_source_reads_frame_from_valid_video() {
+    TempVideoFile video(1);
+    VideoFrameSource source(video.path(), false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult result = source.read_next(frame, &error);
+
+    expect_true(result == FrameReadResult::Frame, "valid video returns a frame: " + error);
+    expect_true(!frame.empty(), "valid video frame is non-empty");
+}
+
+void test_video_frame_source_non_loop_end_of_stream_is_stable() {
+    TempVideoFile video(1);
+    VideoFrameSource source(video.path(), false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult frame_result = source.read_next(frame, &error);
+    expect_true(frame_result == FrameReadResult::Frame, "non-loop video returns its frame: " + error);
+
+    const FrameReadResult end_result = source.read_next(frame, &error);
+    expect_true(end_result == FrameReadResult::EndOfStream,
+                "non-loop video reports end of stream after last frame");
+
+    const FrameReadResult repeated_end_result = source.read_next(frame, &error);
+    expect_true(repeated_end_result == FrameReadResult::EndOfStream,
+                "non-loop video keeps reporting end of stream");
+}
+
+void test_video_frame_source_loop_rewinds_after_end_of_stream() {
+    TempVideoFile video(1);
+    VideoFrameSource source(video.path(), true);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult first_result = source.read_next(frame, &error);
+    expect_true(first_result == FrameReadResult::Frame, "loop video returns first frame: " + error);
+
+    frame.release();
+    const FrameReadResult loop_result = source.read_next(frame, &error);
+    expect_true(loop_result == FrameReadResult::Frame, "loop video rewinds and returns a frame: " + error);
+    expect_true(!frame.empty(), "rewound loop video frame is non-empty");
 }
 
 void test_frame_interval_preserves_sub_millisecond_precision() {
@@ -863,6 +968,10 @@ int main() {
     test_frame_preprocessor_rejects_unsupported_channel_count();
     test_frame_preprocessor_rejects_non_8_bit_depth();
     test_video_frame_source_reports_open_failure();
+    test_video_frame_source_repeated_open_failure_stays_failed();
+    test_video_frame_source_reads_frame_from_valid_video();
+    test_video_frame_source_non_loop_end_of_stream_is_stable();
+    test_video_frame_source_loop_rewinds_after_end_of_stream();
     test_frame_interval_preserves_sub_millisecond_precision();
     test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
