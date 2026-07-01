@@ -1,15 +1,15 @@
 #include "trt_detector.hpp"
 
-#include <cassert>
 #include <fstream>
 #include <iostream>
+#include <mutex>
+#include <new>
 #include <vector>
 
 #include <cuda_runtime_api.h>
 #include <opencv2/opencv.hpp>
 
 #include "pipeline_runtime.hpp"
-#include "tensorrtx/yolov8/include/cuda_utils.h"
 #include "tensorrtx/yolov8/include/logging.h"
 #include "tensorrtx/yolov8/include/postprocess.h"
 #include "tensorrtx/yolov8/include/preprocess.h"
@@ -17,6 +17,18 @@
 namespace {
 
 const int kYoloV8OutputSize = kMaxNumOutputBbox * sizeof(Detection) / sizeof(float) + 1;
+
+std::mutex g_preprocess_mutex;
+bool g_preprocess_in_use = false;
+
+bool cuda_call_ok(cudaError_t status, const char* operation) {
+    if (status == cudaSuccess) {
+        return true;
+    }
+    std::cerr << "[TensorRT] " << operation << " failed: "
+              << cudaGetErrorString(status) << std::endl;
+    return false;
+}
 
 }  // namespace
 
@@ -27,10 +39,10 @@ public:
           engine_(nullptr),
           context_(nullptr),
           stream_(nullptr),
-          output_buffer_host_(nullptr),
           model_bboxes_(0),
           defect_threshold_(defect_threshold),
           defect_class_id_(defect_class_id),
+          preprocess_initialized_(false),
           initialized_(false) {
         device_buffers_[0] = nullptr;
         device_buffers_[1] = nullptr;
@@ -38,6 +50,11 @@ public:
     }
 
     ~Impl() {
+        if (preprocess_initialized_) {
+            cuda_preprocess_destroy();
+            std::lock_guard<std::mutex> lock(g_preprocess_mutex);
+            g_preprocess_in_use = false;
+        }
         if (stream_) {
             cudaStreamDestroy(stream_);
         }
@@ -46,10 +63,6 @@ public:
         }
         if (device_buffers_[1]) {
             cudaFree(device_buffers_[1]);
-        }
-        delete[] output_buffer_host_;
-        if (initialized_) {
-            cuda_preprocess_destroy();
         }
         delete context_;
         delete engine_;
@@ -76,15 +89,25 @@ public:
             return boxes;
         }
 
-        CUDA_CHECK(cudaMemcpyAsync(output_buffer_host_,
-                                   device_buffers_[1],
-                                   kBatchSize * kYoloV8OutputSize * sizeof(float),
-                                   cudaMemcpyDeviceToHost,
-                                   stream_));
-        CUDA_CHECK(cudaStreamSynchronize(stream_));
+        if (!cuda_call_ok(cudaMemcpyAsync(output_buffer_host_.data(),
+                                          device_buffers_[1],
+                                          kBatchSize * kYoloV8OutputSize * sizeof(float),
+                                          cudaMemcpyDeviceToHost,
+                                          stream_),
+                          "cudaMemcpyAsync output")) {
+            return boxes;
+        }
+        if (!cuda_call_ok(cudaStreamSynchronize(stream_), "cudaStreamSynchronize")) {
+            return boxes;
+        }
 
         std::vector<std::vector<Detection> > res_batch;
-        batch_nms(res_batch, output_buffer_host_, kBatchSize, kYoloV8OutputSize, defect_threshold_, kNmsThresh);
+        batch_nms(res_batch,
+                  output_buffer_host_.data(),
+                  kBatchSize,
+                  kYoloV8OutputSize,
+                  defect_threshold_,
+                  kNmsThresh);
         if (res_batch.empty()) {
             return boxes;
         }
@@ -111,10 +134,7 @@ public:
 
 private:
     bool initialize(const std::string& engine_path) {
-        const cudaError_t set_device_status = cudaSetDevice(kGpuId);
-        if (set_device_status != cudaSuccess) {
-            std::cerr << "[TensorRT] cudaSetDevice(" << kGpuId << ") failed: "
-                      << cudaGetErrorString(set_device_status) << std::endl;
+        if (!cuda_call_ok(cudaSetDevice(kGpuId), "cudaSetDevice")) {
             return false;
         }
 
@@ -168,20 +188,50 @@ private:
             return false;
         }
 
-        CUDA_CHECK(cudaStreamCreate(&stream_));
-        cuda_preprocess_init(kMaxInputImageSize);
-
         const nvinfer1::Dims out_dims = engine_->getBindingDimensions(output_index);
         model_bboxes_ = out_dims.nbDims > 0 ? out_dims.d[0] : kMaxNumOutputBbox;
         (void)model_bboxes_;
 
-        CUDA_CHECK(cudaMalloc(&device_buffers_[input_index],
-                              kBatchSize * 3 * kInputH * kInputW * sizeof(float)));
-        CUDA_CHECK(cudaMalloc(&device_buffers_[output_index],
-                              kBatchSize * kYoloV8OutputSize * sizeof(float)));
-        output_buffer_host_ = new float[kBatchSize * kYoloV8OutputSize];
+        if (!cuda_call_ok(cudaStreamCreate(&stream_), "cudaStreamCreate")) {
+            return false;
+        }
+
+        try {
+            output_buffer_host_.resize(kBatchSize * kYoloV8OutputSize);
+        } catch (const std::bad_alloc&) {
+            std::cerr << "[TensorRT] failed to allocate host output buffer" << std::endl;
+            return false;
+        }
+
+        if (!initialize_preprocess()) {
+            return false;
+        }
+
+        if (!cuda_call_ok(cudaMalloc(&device_buffers_[input_index],
+                                     kBatchSize * 3 * kInputH * kInputW * sizeof(float)),
+                          "cudaMalloc input buffer")) {
+            return false;
+        }
+        if (!cuda_call_ok(cudaMalloc(&device_buffers_[output_index],
+                                     kBatchSize * kYoloV8OutputSize * sizeof(float)),
+                          "cudaMalloc output buffer")) {
+            return false;
+        }
 
         std::cerr << "[TensorRT] loaded YOLOv8 engine: " << engine_path << std::endl;
+        return true;
+    }
+
+    bool initialize_preprocess() {
+        std::lock_guard<std::mutex> lock(g_preprocess_mutex);
+        if (g_preprocess_in_use) {
+            std::cerr << "[TensorRT] YOLOv8 preprocess buffer is already owned by another detector"
+                      << std::endl;
+            return false;
+        }
+        cuda_preprocess_init(kMaxInputImageSize);
+        g_preprocess_in_use = true;
+        preprocess_initialized_ = true;
         return true;
     }
 
@@ -191,10 +241,11 @@ private:
     nvinfer1::IExecutionContext* context_;
     cudaStream_t stream_;
     void* device_buffers_[2];
-    float* output_buffer_host_;
+    std::vector<float> output_buffer_host_;
     int model_bboxes_;
     float defect_threshold_;
     int defect_class_id_;
+    bool preprocess_initialized_;
     bool initialized_;
 };
 
@@ -203,9 +254,7 @@ TensorRTDefectDetector::TensorRTDefectDetector(const std::string& engine_path,
                                                int defect_class_id)
     : impl_(new Impl(engine_path, defect_threshold, defect_class_id)) {}
 
-TensorRTDefectDetector::~TensorRTDefectDetector() {
-    delete impl_;
-}
+TensorRTDefectDetector::~TensorRTDefectDetector() = default;
 
 bool TensorRTDefectDetector::ready() const {
     return impl_->ready();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,11 +17,13 @@ public:
 
     TensorRTDefectDetector(const TensorRTDefectDetector&) = delete;
     TensorRTDefectDetector& operator=(const TensorRTDefectDetector&) = delete;
+    TensorRTDefectDetector(TensorRTDefectDetector&&) = delete;
+    TensorRTDefectDetector& operator=(TensorRTDefectDetector&&) = delete;
 
     bool ready() const;
     std::vector<DetectionBox> infer(cv::Mat& frame);
 
 private:
     class Impl;
-    Impl* impl_;
+    std::unique_ptr<Impl> impl_;
 };
