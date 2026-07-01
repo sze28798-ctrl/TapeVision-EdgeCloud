@@ -274,45 +274,6 @@ void test_detection_confidence_must_be_strictly_above_threshold() {
     expect_true(passes_defect_threshold(0.81f, 0.80f), "confidence above threshold is accepted");
 }
 
-void test_defect_filter_uses_strict_threshold_and_class_policy() {
-    std::vector<DetectionBox> detections;
-    detections.push_back(DetectionBox(0, 0.80f, cv::Rect(1, 2, 3, 4)));
-    detections.push_back(DetectionBox(2, 0.79f, cv::Rect(5, 6, 7, 8)));
-
-    const DefectDecision equal_threshold =
-        decide_defect(detections, 0.80f, -1);
-    expect_true(!equal_threshold.has_defect,
-                "confidence equal to threshold is rejected");
-    expect_true(equal_threshold.accepted_detections.empty(),
-                "rejected equal-threshold detections are not accepted");
-
-    std::vector<DetectionBox> nan_detections;
-    nan_detections.push_back(DetectionBox(
-        2, std::numeric_limits<float>::quiet_NaN(), cv::Rect(1, 2, 3, 4)));
-    const DefectDecision nan_confidence =
-        decide_defect(nan_detections, 0.80f, -1);
-    expect_true(!nan_confidence.has_defect, "nan confidence is rejected");
-    expect_true(nan_confidence.accepted_detections.empty(),
-                "nan confidence produces no accepted detections");
-
-    detections.push_back(DetectionBox(2, 0.81f, cv::Rect(9, 10, 11, 12)));
-    const DefectDecision any_class =
-        decide_defect(detections, 0.80f, -1);
-    expect_true(any_class.has_defect, "confidence above threshold is accepted");
-    expect_true(any_class.best_class_id == 2, "best accepted class is reported");
-    expect_true(nearly_equal(any_class.best_confidence, 0.81f),
-                "best accepted confidence is reported");
-    expect_true(any_class.accepted_detections.size() == 1U,
-                "only above-threshold detections are accepted");
-
-    const DefectDecision wrong_class =
-        decide_defect(detections, 0.80f, 3);
-    expect_true(!wrong_class.has_defect,
-                "detections from other classes are rejected");
-    expect_true(wrong_class.accepted_detections.empty(),
-                "wrong-class detections are not accepted");
-}
-
 void test_frame_configuration_validation_reports_geometry_and_pool_limits() {
     const uint64_t max_pixels = 4000000ULL;
     const uint64_t max_pool_bytes = 512ULL * 1024ULL * 1024ULL;
@@ -358,6 +319,83 @@ void test_frame_configuration_validation_reports_geometry_and_pool_limits() {
                 "validation reports frame pool byte overflow");
     expect_true(overflow.frame_pool_bytes == std::numeric_limits<uint64_t>::max(),
                 "overflowing frame pool bytes are saturated");
+}
+
+void test_frame_interval_preserves_sub_millisecond_precision() {
+    const std::chrono::steady_clock::duration interval = frame_interval_for_fps(240);
+    const std::chrono::microseconds interval_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(interval);
+    expect_true(interval_us.count() == 4166, "240 FPS interval retains sub-millisecond precision");
+
+    const std::chrono::nanoseconds max_fps_interval =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            frame_interval_for_fps(1000000000));
+    expect_true(max_fps_interval.count() == 1, "one billion FPS retains a one nanosecond interval");
+}
+
+void test_frame_interval_rejects_unrepresentable_fps() {
+    bool negative_rejected = false;
+    try {
+        frame_interval_for_fps(-1);
+    } catch (const std::invalid_argument&) {
+        negative_rejected = true;
+    }
+    expect_true(negative_rejected, "negative FPS is rejected");
+
+    bool zero_rejected = false;
+    try {
+        frame_interval_for_fps(0);
+    } catch (const std::invalid_argument&) {
+        zero_rejected = true;
+    }
+    expect_true(zero_rejected, "zero FPS is rejected");
+
+    bool excessive_rejected = false;
+    try {
+        frame_interval_for_fps(1000000001);
+    } catch (const std::invalid_argument&) {
+        excessive_rejected = true;
+    }
+    expect_true(excessive_rejected, "FPS above nanosecond resolution is rejected");
+}
+
+void test_defect_filter_uses_strict_threshold_and_class_policy() {
+    std::vector<DetectionBox> detections;
+    detections.push_back(DetectionBox(0, 0.80f, cv::Rect(1, 2, 3, 4)));
+    detections.push_back(DetectionBox(2, 0.79f, cv::Rect(5, 6, 7, 8)));
+
+    const DefectDecision equal_threshold =
+        decide_defect(detections, 0.80f, -1);
+    expect_true(!equal_threshold.has_defect,
+                "confidence equal to threshold is rejected");
+    expect_true(equal_threshold.accepted_detections.empty(),
+                "rejected equal-threshold detections are not accepted");
+
+    std::vector<DetectionBox> nan_detections;
+    nan_detections.push_back(DetectionBox(
+        2, std::numeric_limits<float>::quiet_NaN(), cv::Rect(1, 2, 3, 4)));
+    const DefectDecision nan_confidence =
+        decide_defect(nan_detections, 0.80f, -1);
+    expect_true(!nan_confidence.has_defect, "nan confidence is rejected");
+    expect_true(nan_confidence.accepted_detections.empty(),
+                "nan confidence produces no accepted detections");
+
+    detections.push_back(DetectionBox(2, 0.81f, cv::Rect(9, 10, 11, 12)));
+    const DefectDecision any_class =
+        decide_defect(detections, 0.80f, -1);
+    expect_true(any_class.has_defect, "confidence above threshold is accepted");
+    expect_true(any_class.best_class_id == 2, "best accepted class is reported");
+    expect_true(nearly_equal(any_class.best_confidence, 0.81f),
+                "best accepted confidence is reported");
+    expect_true(any_class.accepted_detections.size() == 1U,
+                "only above-threshold detections are accepted");
+
+    const DefectDecision wrong_class =
+        decide_defect(detections, 0.80f, 3);
+    expect_true(!wrong_class.has_defect,
+                "detections from other classes are rejected");
+    expect_true(wrong_class.accepted_detections.empty(),
+                "wrong-class detections are not accepted");
 }
 
 void test_frame_preprocessor_converts_gray_to_bgr_and_resizes() {
@@ -436,117 +474,6 @@ void test_frame_preprocessor_rejects_non_8_bit_depth() {
     expect_true(!ok, "non-8-bit frame is rejected");
     expect_true(contains(error, "8-bit") || contains(error, "depth"),
                 "non-8-bit frame error explains failure");
-}
-
-void test_video_frame_source_reports_open_failure() {
-    VideoFrameSource source("/tmp/tapevision-missing-video-file.mp4", false);
-    cv::Mat frame;
-    std::string error;
-
-    const FrameReadResult result = source.read_next(frame, &error);
-
-    expect_true(result == FrameReadResult::OpenFailed,
-                "missing video reports open failure");
-    expect_true(contains(error, "open video"), "open failure error is specific");
-}
-
-void test_video_frame_source_repeated_open_failure_stays_failed() {
-    VideoFrameSource source("/tmp/tapevision-missing-video-file.mp4", false);
-    cv::Mat frame;
-    std::string error;
-
-    const FrameReadResult first_result = source.read_next(frame, &error);
-    expect_true(first_result == FrameReadResult::OpenFailed,
-                "first missing video read reports open failure");
-
-    error.clear();
-    const FrameReadResult second_result = source.read_next(frame, &error);
-    expect_true(second_result == FrameReadResult::OpenFailed,
-                "second missing video read reports open failure again");
-    expect_true(contains(error, "open video"), "repeated open failure error is specific");
-}
-
-void test_video_frame_source_reads_frame_from_valid_video() {
-    TempVideoFile video(1);
-    VideoFrameSource source(video.path(), false);
-    cv::Mat frame;
-    std::string error;
-
-    const FrameReadResult result = source.read_next(frame, &error);
-
-    expect_true(result == FrameReadResult::Frame, "valid video returns a frame: " + error);
-    expect_true(!frame.empty(), "valid video frame is non-empty");
-}
-
-void test_video_frame_source_non_loop_end_of_stream_is_stable() {
-    TempVideoFile video(1);
-    VideoFrameSource source(video.path(), false);
-    cv::Mat frame;
-    std::string error;
-
-    const FrameReadResult frame_result = source.read_next(frame, &error);
-    expect_true(frame_result == FrameReadResult::Frame, "non-loop video returns its frame: " + error);
-
-    const FrameReadResult end_result = source.read_next(frame, &error);
-    expect_true(end_result == FrameReadResult::EndOfStream,
-                "non-loop video reports end of stream after last frame");
-
-    const FrameReadResult repeated_end_result = source.read_next(frame, &error);
-    expect_true(repeated_end_result == FrameReadResult::EndOfStream,
-                "non-loop video keeps reporting end of stream");
-}
-
-void test_video_frame_source_loop_rewinds_after_end_of_stream() {
-    TempVideoFile video(1);
-    VideoFrameSource source(video.path(), true);
-    cv::Mat frame;
-    std::string error;
-
-    const FrameReadResult first_result = source.read_next(frame, &error);
-    expect_true(first_result == FrameReadResult::Frame, "loop video returns first frame: " + error);
-
-    frame.release();
-    const FrameReadResult loop_result = source.read_next(frame, &error);
-    expect_true(loop_result == FrameReadResult::Frame, "loop video rewinds and returns a frame: " + error);
-    expect_true(!frame.empty(), "rewound loop video frame is non-empty");
-}
-
-void test_frame_interval_preserves_sub_millisecond_precision() {
-    const std::chrono::steady_clock::duration interval = frame_interval_for_fps(240);
-    const std::chrono::microseconds interval_us =
-        std::chrono::duration_cast<std::chrono::microseconds>(interval);
-    expect_true(interval_us.count() == 4166, "240 FPS interval retains sub-millisecond precision");
-
-    const std::chrono::nanoseconds max_fps_interval =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            frame_interval_for_fps(1000000000));
-    expect_true(max_fps_interval.count() == 1, "one billion FPS retains a one nanosecond interval");
-}
-
-void test_frame_interval_rejects_unrepresentable_fps() {
-    bool negative_rejected = false;
-    try {
-        frame_interval_for_fps(-1);
-    } catch (const std::invalid_argument&) {
-        negative_rejected = true;
-    }
-    expect_true(negative_rejected, "negative FPS is rejected");
-
-    bool zero_rejected = false;
-    try {
-        frame_interval_for_fps(0);
-    } catch (const std::invalid_argument&) {
-        zero_rejected = true;
-    }
-    expect_true(zero_rejected, "zero FPS is rejected");
-
-    bool excessive_rejected = false;
-    try {
-        frame_interval_for_fps(1000000001);
-    } catch (const std::invalid_argument&) {
-        excessive_rejected = true;
-    }
-    expect_true(excessive_rejected, "FPS above nanosecond resolution is rejected");
 }
 
 void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
@@ -948,6 +875,79 @@ void test_pending_defect_store_finishes_interrupted_completed_cleanup() {
                 "interrupted completed cleanup removes the marker");
 }
 
+void test_video_frame_source_reports_open_failure() {
+    VideoFrameSource source("/tmp/tapevision-missing-video-file.mp4", false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult result = source.read_next(frame, &error);
+
+    expect_true(result == FrameReadResult::OpenFailed,
+                "missing video reports open failure");
+    expect_true(contains(error, "open video"), "open failure error is specific");
+}
+
+void test_video_frame_source_repeated_open_failure_stays_failed() {
+    VideoFrameSource source("/tmp/tapevision-missing-video-file.mp4", false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult first_result = source.read_next(frame, &error);
+    expect_true(first_result == FrameReadResult::OpenFailed,
+                "first missing video read reports open failure");
+
+    error.clear();
+    const FrameReadResult second_result = source.read_next(frame, &error);
+    expect_true(second_result == FrameReadResult::OpenFailed,
+                "second missing video read reports open failure again");
+    expect_true(contains(error, "open video"), "repeated open failure error is specific");
+}
+
+void test_video_frame_source_reads_frame_from_valid_video() {
+    TempVideoFile video(1);
+    VideoFrameSource source(video.path(), false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult result = source.read_next(frame, &error);
+
+    expect_true(result == FrameReadResult::Frame, "valid video returns a frame: " + error);
+    expect_true(!frame.empty(), "valid video frame is non-empty");
+}
+
+void test_video_frame_source_non_loop_end_of_stream_is_stable() {
+    TempVideoFile video(1);
+    VideoFrameSource source(video.path(), false);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult frame_result = source.read_next(frame, &error);
+    expect_true(frame_result == FrameReadResult::Frame, "non-loop video returns its frame: " + error);
+
+    const FrameReadResult end_result = source.read_next(frame, &error);
+    expect_true(end_result == FrameReadResult::EndOfStream,
+                "non-loop video reports end of stream after last frame");
+
+    const FrameReadResult repeated_end_result = source.read_next(frame, &error);
+    expect_true(repeated_end_result == FrameReadResult::EndOfStream,
+                "non-loop video keeps reporting end of stream");
+}
+
+void test_video_frame_source_loop_rewinds_after_end_of_stream() {
+    TempVideoFile video(1);
+    VideoFrameSource source(video.path(), true);
+    cv::Mat frame;
+    std::string error;
+
+    const FrameReadResult first_result = source.read_next(frame, &error);
+    expect_true(first_result == FrameReadResult::Frame, "loop video returns first frame: " + error);
+
+    frame.release();
+    const FrameReadResult loop_result = source.read_next(frame, &error);
+    expect_true(loop_result == FrameReadResult::Frame, "loop video rewinds and returns a frame: " + error);
+    expect_true(!frame.empty(), "rewound loop video frame is non-empty");
+}
+
 }  // namespace
 
 int main() {
@@ -957,9 +957,11 @@ int main() {
     test_blocking_queue_drop_oldest_preserves_newest_items();
     test_blocking_queue_releasing_pop_returns_pool_item_before_waiting();
     test_blocking_queue_timed_pop_reports_timeout_and_closed();
+    test_frame_configuration_validation_reports_geometry_and_pool_limits();
+    test_frame_interval_preserves_sub_millisecond_precision();
+    test_frame_interval_rejects_unrepresentable_fps();
     test_detection_confidence_must_be_strictly_above_threshold();
     test_defect_filter_uses_strict_threshold_and_class_policy();
-    test_frame_configuration_validation_reports_geometry_and_pool_limits();
     test_frame_preprocessor_converts_gray_to_bgr_and_resizes();
     test_frame_preprocessor_converts_bgra_to_bgr();
     test_frame_preprocessor_accepts_matching_bgr_contract();
@@ -967,13 +969,6 @@ int main() {
     test_frame_preprocessor_rejects_invalid_target_size();
     test_frame_preprocessor_rejects_unsupported_channel_count();
     test_frame_preprocessor_rejects_non_8_bit_depth();
-    test_video_frame_source_reports_open_failure();
-    test_video_frame_source_repeated_open_failure_stays_failed();
-    test_video_frame_source_reads_frame_from_valid_video();
-    test_video_frame_source_non_loop_end_of_stream_is_stable();
-    test_video_frame_source_loop_rewinds_after_end_of_stream();
-    test_frame_interval_preserves_sub_millisecond_precision();
-    test_frame_interval_rejects_unrepresentable_fps();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
     test_write_defect_log_writes_header_and_escapes_csv_fields();
     test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory();
@@ -987,6 +982,11 @@ int main() {
     test_pending_defect_store_keeps_metadata_when_image_cleanup_fails();
     test_pending_defect_store_preserves_image_when_cleanup_transition_fails();
     test_pending_defect_store_finishes_interrupted_completed_cleanup();
+    test_video_frame_source_reports_open_failure();
+    test_video_frame_source_repeated_open_failure_stays_failed();
+    test_video_frame_source_reads_frame_from_valid_video();
+    test_video_frame_source_non_loop_end_of_stream_is_stable();
+    test_video_frame_source_loop_rewinds_after_end_of_stream();
     std::cout << "app_config_event_logger_test passed" << std::endl;
     return 0;
 }
