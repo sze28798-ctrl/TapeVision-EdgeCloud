@@ -75,6 +75,7 @@ if(TAPEVISION_BUILD_EDGE_NODE)
 
     add_executable(tapevision_edge_node
         main_app.cpp
+        pipeline_app.cpp
         trt_detector.cpp
         app_config.cpp
         defect_filter.cpp
