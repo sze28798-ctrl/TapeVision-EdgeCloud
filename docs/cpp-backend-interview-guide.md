@@ -35,10 +35,10 @@
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L463)：采集线程读取视频帧。
-- [main_app.cpp](../edge_node/main_app.cpp#L532)：推理线程处理帧。
-- [main_app.cpp](../edge_node/main_app.cpp#L581)：存储线程处理缺陷证据。
-- [main_app.cpp](../edge_node/main_app.cpp#L571)：pending 重试线程。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L162)：采集线程读取视频帧。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L227)：推理线程处理帧。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L289)：存储线程处理缺陷证据。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L265)：pending 重试线程。
 
 **如果他继续追问**
 
@@ -117,7 +117,7 @@
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L440)：创建 `ObjectPoolBuffer<cv::Mat>`。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L141)：创建 `ObjectPoolBuffer<cv::Mat>`。
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L35)：对象池构造时预创建对象。
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L65)：`acquire()` 借出对象。
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L101)：`release()` 归还对象。
@@ -183,7 +183,7 @@ RAII 不是“用了智能指针”这么简单，它是一种把资源清理放
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L113)：`TensorRTDefectDetector` 析构函数释放 CUDA/TensorRT 资源。
+- [trt_detector.cpp](../edge_node/trt_detector.cpp#L52)：`TensorRTDefectDetector` 析构时释放 CUDA/TensorRT 资源。
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L18)：池化对象通过自定义删除器归还。
 - [watchdog_handler.cpp](../edge_node/watchdog_handler.cpp#L10)：Watchdog 析构时停止线程。
 
@@ -210,11 +210,11 @@ RAII 不是“用了智能指针”这么简单，它是一种把资源清理放
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L47)：`FrameContext` 持有 `MatPtr`。
-- [main_app.cpp](../edge_node/main_app.cpp#L55)：允许移动构造和移动赋值。
-- [main_app.cpp](../edge_node/main_app.cpp#L58)：禁止复制。
-- [main_app.cpp](../edge_node/main_app.cpp#L509)：采集线程移动图像到推理队列。
-- [main_app.cpp](../edge_node/main_app.cpp#L564)：推理线程移动缺陷任务到存储队列。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L30)：`FrameContext` 持有 `MatPtr`。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L41)：允许移动构造和移动赋值。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L44)：禁止复制。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L204)：采集线程移动图像到推理队列。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L258)：推理线程移动缺陷任务到存储队列。
 
 **如果他继续追问**
 
@@ -304,8 +304,8 @@ cv_not_empty_.wait(lock, [this]() {
 
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L123)：`push_drop_oldest()`。
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L130)：队列满时 `queue_.pop()` 丢最旧。
-- [main_app.cpp](../edge_node/main_app.cpp#L509)：采集线程使用丢最旧策略。
-- [main_app.cpp](../edge_node/main_app.cpp#L513)：记录丢帧指标。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L204)：采集线程使用丢最旧策略。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L207)：记录丢帧指标。
 
 **如果他继续追问**
 
@@ -330,8 +330,8 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L602)：证据图写入失败。
-- [main_app.cpp](../edge_node/main_app.cpp#L606)：保存 pending。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L97)：证据图写入失败。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L99)：保存 pending。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L132)：pending 根目录。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L161)：写 pending 图片。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L176)：写 pending 元数据。
@@ -361,7 +361,7 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 - [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)：把证据图写到 `evidence/`。
 - [event_logger.cpp](../edge_node/event_logger.cpp#L60)：CSV 写到 `lake_path/defect_db.csv`。
-- [main_app.cpp](../edge_node/main_app.cpp#L400)：检查 lake path 是否是挂载点。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L76)：检查 lake path 是否是挂载点。
 
 **如果他继续追问**
 
@@ -384,9 +384,9 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L563)：只有缺陷帧才进入存储队列。
-- [main_app.cpp](../edge_node/main_app.cpp#L564)：存储队列使用普通 `push()`。
-- [main_app.cpp](../edge_node/main_app.cpp#L602)：证据写入失败后转 pending。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L252)：只有缺陷帧才进入存储队列。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L258)：存储队列使用普通 `push()`。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L97)：证据写入失败后转 pending。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L137)：pending 持久化入口。
 
 ### 14. 面试官可能问：队列关闭时，怎么保证线程不会一直卡住？
@@ -406,8 +406,8 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L185)：`close()` 设置关闭状态。
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L190)：唤醒两个条件变量。
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L175)：区分 `Closed`。
-- [main_app.cpp](../edge_node/main_app.cpp#L529)：采集结束后关闭推理队列。
-- [main_app.cpp](../edge_node/main_app.cpp#L568)：推理结束后关闭存储队列。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L224)：采集结束后关闭推理队列。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L262)：推理结束后关闭存储队列。
 
 ### 15. 面试官可能问：计数器能用 atomic，为什么队列还要用 mutex？
 
@@ -423,8 +423,8 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L78)：`PipelineMetrics`。
-- [main_app.cpp](../edge_node/main_app.cpp#L89)：指标使用 atomic。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L55)：`PipelineMetrics`。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L66)：指标使用 atomic。
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L200)：队列状态使用 mutex。
 - [watchdog_handler.hpp](../edge_node/watchdog_handler.hpp#L36)：Watchdog 运行标志是 atomic，但心跳状态仍由 mutex 保护。
 
@@ -470,9 +470,9 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L358)：重试时重新写证据图片。
-- [main_app.cpp](../edge_node/main_app.cpp#L366)：证据写入成功后写 CSV。
-- [main_app.cpp](../edge_node/main_app.cpp#L377)：最后清理 pending。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L144)：重试时重新写证据图片。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L151)：证据写入成功后写 CSV。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L161)：最后清理 pending。
 - [event_logger.cpp](../edge_node/event_logger.cpp#L63)：CSV append，没有唯一约束。
 
 ### 18. 面试官可能问：如果要避免重复对象和重复事件，你会怎么改？
@@ -489,7 +489,7 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L594)：当前对象名含时间戳和 frame id。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L302)：当前对象名含时间戳和 frame id。
 - [event_logger.cpp](../edge_node/event_logger.cpp#L69)：CSV 表头没有 `event_id`。
 - [event_logger.cpp](../edge_node/event_logger.cpp#L72)：当前事件是追加写入。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L176)：pending 元数据里没有稳定 `event_id`。
@@ -509,7 +509,7 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 **项目代码在哪里**
 
 - [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)：写证据图文件。
-- [main_app.cpp](../edge_node/main_app.cpp#L598)：存储线程调用 `EvidenceStore`。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L93)：存储服务调用 `EvidenceStore`。
 - [infra/README.md](../infra/README.md#L46)：Redis + MinIO 作为 JuiceFS 后端。
 
 ### 20. 面试官可能问：既然是写文件，为什么还要 pending 重试？
@@ -526,10 +526,10 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L602)：证据写入失败后转 pending。
-- [main_app.cpp](../edge_node/main_app.cpp#L615)：CSV 写入失败后转 pending。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L97)：证据写入失败后转 pending。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L107)：CSV 写入失败后转 pending。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L137)：保存失败存储任务。
-- [main_app.cpp](../edge_node/main_app.cpp#L571)：后台 pending 重试线程。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L265)：后台 pending 重试线程。
 
 ## 三、了解即可 5 题
 
@@ -549,8 +549,8 @@ BGR 8 位图像可以粗略按 `width * height * 3` 估算。默认 1920 x 1080 
 
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L49)：校验帧尺寸和对象池估算内存。
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L71)：计算 `frame_bytes` 和 `frame_pool_bytes`。
-- [main_app.cpp](../edge_node/main_app.cpp#L405)：启动时调用校验。
-- [main_app.cpp](../edge_node/main_app.cpp#L426)：超过预算直接返回错误。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L82)：启动时调用校验。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L103)：超过预算直接返回错误。
 
 ### 22. 面试官可能问：对象池析构时如果还有图像没还回来，会怎样？
 
@@ -568,8 +568,8 @@ BGR 8 位图像可以粗略按 `width * height * 3` 估算。默认 1920 x 1080 
 
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L21)：删除器保存 `ObjectPoolBuffer*`。
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L61)：对象池析构时 shutdown。
-- [main_app.cpp](../edge_node/main_app.cpp#L647)：主流程先 shutdown pool 和队列。
-- [main_app.cpp](../edge_node/main_app.cpp#L650)：再 join 线程。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L337)：主流程先 shutdown pool 和队列。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L340)：再 join 线程。
 
 ### 23. 面试官可能问：写图片、写 CSV、清理 pending 各阶段崩溃分别会怎样？
 
@@ -603,11 +603,11 @@ pending 还在就会重试；边界位置崩溃可能重复，但一般不会直
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L78)：`PipelineMetrics`。
-- [main_app.cpp](../edge_node/main_app.cpp#L512)：采集计数。
-- [main_app.cpp](../edge_node/main_app.cpp#L548)：推理耗时。
-- [main_app.cpp](../edge_node/main_app.cpp#L551)：打印推理延迟和队列大小。
-- [main_app.cpp](../edge_node/main_app.cpp#L666)：退出时打印汇总指标。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L55)：`PipelineMetrics`。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L207)：采集计数。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L242)：推理耗时。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L244)：打印推理延迟和队列大小。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L354)：退出时打印汇总指标。
 
 ### 25. 面试官可能问：如果要生产化，你会怎么改？
 
@@ -617,13 +617,14 @@ pending 还在就会重试；边界位置崩溃可能重复，但一般不会直
 
 **你可以这样答**
 
-当前 `main_app.cpp` 承担了很多职责：配置加载、采集、推理、存储、重试和线程编排都在一起。生产化第一步我会先拆模块，比如 Capture、InferenceWorker、StorageWorker、RetryWorker、Metrics。
+当前复现版已经把入口、流水线编排、视频输入、预处理、TensorRT 检测、缺陷过滤和存储服务拆开了。生产化下一步我会继续拆更细的 worker 边界，比如 CaptureWorker、InferenceWorker、StorageWorker、RetryWorker、MetricsExporter。
 
 第二步补可靠性和可观测性：结构化日志、指标导出、pending 磁盘上限、重试退避、事件幂等键。第三步再替换真实相机 SDK、数据库事件表、对象存储鉴权和部署监控。
 
 **项目代码在哪里**
 
-- [main_app.cpp](../edge_node/main_app.cpp#L393)：当前主程序编排大部分流程。
+- [main_app.cpp](../edge_node/main_app.cpp#L17)：当前主程序只负责入口和启动 `PipelineApp`。
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L128)：`PipelineApp` 编排运行时流水线。
 - [app_config.cpp](../edge_node/app_config.cpp#L114)：配置加载已独立。
 - [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)：证据图写入已独立。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L132)：pending 存储已独立。
@@ -634,7 +635,7 @@ pending 还在就会重试；边界位置崩溃可能重复，但一般不会直
 最应该先练熟的讲法：
 
 ```text
-视频输入 -> 对象池 -> 推理队列 -> TensorRT 推理 -> 存储队列 -> 证据写入 -> CSV 事件 -> pending 重试
+frame_source -> frame_preprocessor -> trt_detector -> defect_filter -> storage_service -> pending recovery
 ```
 
 不要说：
@@ -647,7 +648,13 @@ pending 还在就会重试；边界位置崩溃可能重复，但一般不会直
 
 常用代码入口：
 
-- [main_app.cpp](../edge_node/main_app.cpp#L393)
+- [main_app.cpp](../edge_node/main_app.cpp#L17)
+- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L128)
+- [frame_source.cpp](../edge_node/frame_source.cpp#L28)
+- [frame_preprocessor.cpp](../edge_node/frame_preprocessor.cpp#L20)
+- [trt_detector.cpp](../edge_node/trt_detector.cpp#L35)
+- [defect_filter.cpp](../edge_node/defect_filter.cpp#L5)
+- [storage_service.cpp](../edge_node/storage_service.cpp#L83)
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L103)
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L13)
 - [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)

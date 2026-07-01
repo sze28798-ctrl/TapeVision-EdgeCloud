@@ -17,23 +17,29 @@ Use this positioning in interviews:
 
 ```mermaid
 flowchart LR
-    A[Video frame source<br/>camera simulation] --> B[Frame pool<br/>ObjectPoolBuffer]
-    B --> C[Inference queue<br/>drop-oldest backpressure]
-    C --> D[TensorRT YOLOv8 detector]
-    D --> E{Defect?}
-    E -- no --> F[Metrics only]
-    E -- yes --> G[Storage queue]
-    G --> H[Draw evidence overlay]
+    A[frame_source<br/>video camera simulation] --> B[frame_preprocessor<br/>BGR + size contract]
+    B --> C[Frame pool<br/>ObjectPoolBuffer]
+    C --> D[Inference queue<br/>drop-oldest backpressure]
+    D --> E[trt_detector<br/>TensorRT YOLOv8]
+    E --> F[defect_filter<br/>threshold + class policy]
+    F -- normal --> G[Metrics only]
+    F -- defect --> H[storage_service<br/>overlay + durable write]
     H --> I[evidence/ under TV_LAKE_PATH]
     I --> J[defect_db.csv under TV_LAKE_PATH]
     J --> M[JuiceFS<br/>Redis metadata + MinIO object blocks]
-    H --> K[pending_defects under TV_LAKE_PATH]
-    K --> I
+    H --> K[pending recovery<br/>pending_defects under TV_LAKE_PATH]
+    K --> H
 ```
 
 ## Key Modules
 
-- `edge_node/main_app.cpp`: orchestration for capture, inference, storage threads, queues, metrics and graceful shutdown.
+- `edge_node/main_app.cpp`: small program entry; loads config, installs signal handling and runs `PipelineApp`.
+- `edge_node/pipeline_app.hpp` / `edge_node/pipeline_app.cpp`: owns queues, object pool, worker threads, watchdog, metrics and graceful shutdown.
+- `edge_node/frame_source.hpp` / `edge_node/frame_source.cpp`: video-backed frame source used to simulate camera input.
+- `edge_node/frame_preprocessor.hpp` / `edge_node/frame_preprocessor.cpp`: normalizes frames to the configured BGR size contract.
+- `edge_node/trt_detector.hpp` / `edge_node/trt_detector.cpp`: TensorRT/CUDA/YOLOv8 detector wrapper.
+- `edge_node/defect_filter.hpp` / `edge_node/defect_filter.cpp`: strict threshold and optional class filtering policy.
+- `edge_node/storage_service.hpp` / `edge_node/storage_service.cpp`: draws overlays, writes evidence, appends CSV rows and falls back to pending storage.
 - `edge_node/app_config.hpp` / `edge_node/app_config.cpp`: environment-driven runtime configuration.
 - `edge_node/event_logger.hpp` / `edge_node/event_logger.cpp`: timestamp generation, mount-point detection and defect event CSV writing.
 - `edge_node/evidence_store.hpp` / `edge_node/evidence_store.cpp`: writes evidence images under `TV_LAKE_PATH/evidence/`.
@@ -45,15 +51,17 @@ flowchart LR
 
 ## Runtime Data Flow
 
-1. The capture thread reads video frames, converts them to BGR and resizes them to the configured frame geometry (`1920x1080` by default).
-2. Frames are acquired from a fixed object pool and submitted to a bounded inference queue.
-3. When inference falls behind, the queue drops the oldest pending frame to keep latency bounded.
-4. The inference thread runs a TensorRT YOLOv8 engine and filters detections by the configured confidence threshold and optional defect class.
-5. Defect frames are sent to the storage thread; normal frames only update metrics.
-6. The storage thread draws detection overlays, writes the evidence image to `${TV_LAKE_PATH}/evidence/`, then appends a lightweight event row to `defect_db.csv`.
-7. If evidence or event-log persistence fails, the evidence image and metadata are persisted under `${TV_LAKE_PATH}/pending_defects/`.
-8. A retry thread backfills pending events and removes pending files only after both the evidence image and CSV row are written.
-9. Recovery is at least once: a retry after a write or cleanup boundary can create duplicate evidence images or CSV rows.
+1. `frame_source` reads video frames to simulate camera input.
+2. `frame_preprocessor` converts frames to BGR and resizes them to the configured geometry (`1920x1080` by default).
+3. Frames are acquired from a fixed object pool and submitted to a bounded inference queue.
+4. When inference falls behind, the queue drops the oldest pending frame to keep latency bounded.
+5. `trt_detector` runs the TensorRT YOLOv8 engine.
+6. `defect_filter` applies the configured confidence threshold and optional defect class.
+7. Defect frames are sent to the storage thread; normal frames only update metrics.
+8. `storage_service` draws detection overlays, writes the evidence image to `${TV_LAKE_PATH}/evidence/`, then appends a lightweight event row to `defect_db.csv`.
+9. If evidence or event-log persistence fails, the evidence image and metadata are persisted under `${TV_LAKE_PATH}/pending_defects/`.
+10. A retry thread backfills pending events and removes pending files only after both the evidence image and CSV row are written.
+11. Recovery is at least once: a retry after a write or cleanup boundary can create duplicate evidence images or CSV rows.
 
 ## Build and Test
 
@@ -65,7 +73,7 @@ cmake --build edge_node/build-cpu
 ctest --test-dir edge_node/build-cpu --output-on-failure
 ```
 
-These tests cover selected configuration, evidence-store, event-log, pending-store and runtime helper contracts, including strict threshold comparison, frame validation, pacing, pooled-frame release and drop-oldest queue behavior. They do not exercise integrated GPU inference or retry recovery end to end.
+These tests cover selected configuration, frame source, frame preprocessing, defect filtering, evidence-store, event-log, storage-service, pending-store and runtime helper contracts, including strict threshold comparison, frame validation, pacing, pooled-frame release and drop-oldest queue behavior. They do not exercise integrated GPU inference end to end.
 
 The full edge node is enabled by default. Initialize the source submodules, install OpenCV and a CUDA toolkit, provide a compatible TensorRT installation, and configure its root:
 

@@ -18,6 +18,8 @@
 - 推理线程和存储线程解耦，包括有界队列、背压，以及存储线程按顺序写证据图片和事件索引。
 - 缺陷证据和事件索引的保存，以及证据或事件写入失败后在 `TV_LAKE_PATH` 下的持久化和重试。
 
+代码阅读顺序可以按：`frame_source -> frame_preprocessor -> trt_detector -> defect_filter -> storage_service -> pending recovery`。
+
 ## 技术面可能会问
 
 ### 阈值为什么是 0.80？

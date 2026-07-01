@@ -4,26 +4,39 @@
 
 ```mermaid
 flowchart LR
-    A[视频帧输入<br/>模拟相机流] --> B[ObjectPoolBuffer<br/>复用 cv::Mat]
-    B --> C[有界推理队列<br/>满时丢最旧帧]
-    C --> D[TensorRT YOLOv8 推理]
-    D --> E{是否缺陷}
-    E -- 否 --> F[只更新指标]
-    E -- 是 --> G[有界存储队列]
-    G --> H[绘制证据图]
+    A[frame_source<br/>模拟相机输入] --> B[frame_preprocessor<br/>BGR + 尺寸归一化]
+    B --> C[ObjectPoolBuffer<br/>复用 cv::Mat]
+    C --> D[有界推理队列<br/>满时丢最旧帧]
+    D --> E[trt_detector<br/>TensorRT YOLOv8]
+    E --> F[defect_filter<br/>阈值 + 类别策略]
+    F -- 非缺陷 --> G[只更新指标]
+    F -- 缺陷 --> H[storage_service<br/>绘制证据图并持久化]
     H --> I[TV_LAKE_PATH/evidence]
     I --> J[TV_LAKE_PATH/defect_db.csv]
     J --> M[JuiceFS<br/>Redis 元数据 + MinIO 对象块]
-    H --> K[TV_LAKE_PATH 下的 pending_defects]
-    K --> L[后台重试]
-    L --> I
+    H --> K[pending recovery<br/>TV_LAKE_PATH/pending_defects]
+    K --> H
 ```
+
+## 代码模块
+
+主链路按这个顺序读最容易理解：
+
+`frame_source -> frame_preprocessor -> trt_detector -> defect_filter -> storage_service -> pending recovery`
+
+- `main_app.cpp`：只做入口，加载配置、注册退出信号并运行 `PipelineApp`。
+- `pipeline_app.cpp`：组织对象池、有界队列、采集线程、推理线程、存储线程、pending 重试线程和优雅退出。
+- `frame_source.cpp`：视频文件输入，模拟工业相机连续帧。
+- `frame_preprocessor.cpp`：把输入帧归一化到推理需要的 BGR 尺寸。
+- `trt_detector.cpp`：封装 TensorRT/CUDA/YOLOv8 资源和单帧推理。
+- `defect_filter.cpp`：集中处理置信度阈值和类别过滤规则。
+- `storage_service.cpp`：集中处理证据图、CSV 事件索引和 pending fallback。
 
 ## 边缘节点线程
 
-- `mock_camera`：读取视频帧，模拟工业相机连续输入，完成通道和尺寸归一化。
-- `trt_inference`：执行 TensorRT 推理，按 `TV_DEFECT_THRESHOLD` 和 `TV_DEFECT_CLASS_ID` 过滤结果。置信度必须严格大于阈值；类别默认值 `-1` 表示不限制类别。
-- `async_storage`：绘制证据图，把图片写到 `TV_LAKE_PATH/evidence/`，再写事件索引。它与推理线程解耦，但存储线程内部按“写图片 -> 写 CSV”的顺序执行。
+- `mock_camera`：通过 `frame_source` 读取视频帧，模拟工业相机连续输入，再调用 `frame_preprocessor` 完成通道和尺寸归一化。
+- `trt_inference`：调用 `trt_detector` 执行 TensorRT 推理，再通过 `defect_filter` 按 `TV_DEFECT_THRESHOLD` 和 `TV_DEFECT_CLASS_ID` 过滤结果。置信度必须严格大于阈值；类别默认值 `-1` 表示不限制类别。
+- `async_storage`：调用 `storage_service` 绘制证据图，把图片写到 `TV_LAKE_PATH/evidence/`，再写事件索引。它与推理线程解耦，但存储线程内部按“写图片 -> 写 CSV”的顺序执行。
 - `pending_retry_thread`：周期性重试 `TV_LAKE_PATH` 下的 pending 缺陷事件。
 - `WatchdogHandler`：监控关键线程是否长时间没有心跳。
 
