@@ -10,9 +10,7 @@
 
 class TensorRTDefectDetector {
 public:
-    TensorRTDefectDetector(const std::string& engine_path,
-                           float defect_threshold,
-                           int defect_class_id);
+    explicit TensorRTDefectDetector(const std::string& engine_path);
     ~TensorRTDefectDetector();
 
     TensorRTDefectDetector(const TensorRTDefectDetector&) = delete;

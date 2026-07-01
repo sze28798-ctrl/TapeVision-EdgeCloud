@@ -9,6 +9,7 @@
 #include "pending_defect_store.hpp"
 #include "pipeline_runtime.hpp"
 #include "storage_service.hpp"
+#include "trt_detector.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -20,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -396,6 +398,16 @@ void test_defect_filter_uses_strict_threshold_and_class_policy() {
                 "detections from other classes are rejected");
     expect_true(wrong_class.accepted_detections.empty(),
                 "wrong-class detections are not accepted");
+}
+
+void test_trt_detector_interface_does_not_own_defect_policy() {
+    expect_true((std::is_constructible<TensorRTDefectDetector, const std::string&>::value),
+                "TensorRT detector is constructed from engine path only");
+    expect_true((!std::is_constructible<TensorRTDefectDetector,
+                                        const std::string&,
+                                        float,
+                                        int>::value),
+                "defect threshold and class policy belong to defect_filter");
 }
 
 void test_frame_preprocessor_converts_gray_to_bgr_and_resizes() {
@@ -962,6 +974,7 @@ int main() {
     test_frame_interval_rejects_unrepresentable_fps();
     test_detection_confidence_must_be_strictly_above_threshold();
     test_defect_filter_uses_strict_threshold_and_class_policy();
+    test_trt_detector_interface_does_not_own_defect_policy();
     test_frame_preprocessor_converts_gray_to_bgr_and_resizes();
     test_frame_preprocessor_converts_bgra_to_bgr();
     test_frame_preprocessor_accepts_matching_bgr_contract();

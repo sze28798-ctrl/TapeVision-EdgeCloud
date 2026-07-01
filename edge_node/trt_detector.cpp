@@ -9,7 +9,6 @@
 #include <cuda_runtime_api.h>
 #include <opencv2/opencv.hpp>
 
-#include "pipeline_runtime.hpp"
 #include "tensorrtx/yolov8/include/logging.h"
 #include "tensorrtx/yolov8/include/postprocess.h"
 #include "tensorrtx/yolov8/include/preprocess.h"
@@ -17,6 +16,7 @@
 namespace {
 
 const int kYoloV8OutputSize = kMaxNumOutputBbox * sizeof(Detection) / sizeof(float) + 1;
+const float kDetectorCandidateConfidenceFloor = 0.0f;
 
 std::mutex g_preprocess_mutex;
 bool g_preprocess_in_use = false;
@@ -34,14 +34,12 @@ bool cuda_call_ok(cudaError_t status, const char* operation) {
 
 class TensorRTDefectDetector::Impl {
 public:
-    Impl(const std::string& engine_path, float defect_threshold, int defect_class_id)
+    explicit Impl(const std::string& engine_path)
         : runtime_(nullptr),
           engine_(nullptr),
           context_(nullptr),
           stream_(nullptr),
           model_bboxes_(0),
-          defect_threshold_(defect_threshold),
-          defect_class_id_(defect_class_id),
           preprocess_initialized_(false),
           initialized_(false) {
         device_buffers_[0] = nullptr;
@@ -106,7 +104,7 @@ public:
                   output_buffer_host_.data(),
                   kBatchSize,
                   kYoloV8OutputSize,
-                  defect_threshold_,
+                  kDetectorCandidateConfidenceFloor,
                   kNmsThresh);
         if (res_batch.empty()) {
             return boxes;
@@ -115,12 +113,6 @@ public:
         for (std::size_t i = 0; i < res_batch[0].size(); ++i) {
             Detection& det = res_batch[0][i];
             const int class_id = static_cast<int>(det.class_id);
-            if (!passes_defect_threshold(det.conf, defect_threshold_)) {
-                continue;
-            }
-            if (defect_class_id_ >= 0 && class_id != defect_class_id_) {
-                continue;
-            }
 
             DetectionBox box;
             box.box = get_rect(frame, det.bbox);
@@ -243,16 +235,12 @@ private:
     void* device_buffers_[2];
     std::vector<float> output_buffer_host_;
     int model_bboxes_;
-    float defect_threshold_;
-    int defect_class_id_;
     bool preprocess_initialized_;
     bool initialized_;
 };
 
-TensorRTDefectDetector::TensorRTDefectDetector(const std::string& engine_path,
-                                               float defect_threshold,
-                                               int defect_class_id)
-    : impl_(new Impl(engine_path, defect_threshold, defect_class_id)) {}
+TensorRTDefectDetector::TensorRTDefectDetector(const std::string& engine_path)
+    : impl_(new Impl(engine_path)) {}
 
 TensorRTDefectDetector::~TensorRTDefectDetector() = default;
 

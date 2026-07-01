@@ -152,7 +152,7 @@ int PipelineApp::run() {
     watchdog.register_thread("async_storage");
     watchdog.start();
 
-    TensorRTDefectDetector detector(config_.engine_path, config_.defect_threshold, config_.defect_class_id);
+    TensorRTDefectDetector detector(config_.engine_path);
     if (!detector.ready()) {
         std::cerr << "[Main] TensorRT detector initialization failed; shutting down" << std::endl;
         watchdog.shutdown();
