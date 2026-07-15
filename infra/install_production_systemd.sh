@@ -32,7 +32,7 @@ sed -i "s/User=WD24301037/User=$INSTALL_USER/g; s/Group=WD24301037/Group=$INSTAL
 chmod +x "$ROOT_DIR"/infra/*.sh
 systemctl daemon-reload
 
-systemctl enable tapevision-redis tapevision-minio tapevision-juicefs tapevision-edge-node
+systemctl enable tapevision-redis tapevision-minio tapevision-mysql tapevision-edge-node
 
 echo "Installed TapeVision systemd units."
 echo "Review /etc/tapevision/tapevision.env before starting services."
@@ -45,13 +45,11 @@ if [[ "$START_SERVICES" == "true" ]]; then
   if ! docker image inspect minio/minio:RELEASE.2024-02-17T01-15-57Z >/dev/null 2>&1; then
     docker pull minio/minio:RELEASE.2024-02-17T01-15-57Z
   fi
-  if ! docker image inspect minio/mc:latest >/dev/null 2>&1; then
-    docker pull minio/mc
+  if ! docker image inspect mysql:8.4 >/dev/null 2>&1; then
+    docker pull mysql:8.4
   fi
 
-  systemctl start tapevision-redis tapevision-minio
-  "$ROOT_DIR/infra/bootstrap_juicefs_demo_realistic.sh" /etc/tapevision/tapevision.env
-  systemctl start tapevision-juicefs
+  systemctl start tapevision-redis tapevision-minio tapevision-mysql
   systemctl start tapevision-edge-node
-  systemctl status --no-pager tapevision-redis tapevision-minio tapevision-juicefs tapevision-edge-node
+  systemctl status --no-pager tapevision-redis tapevision-minio tapevision-mysql tapevision-edge-node
 fi

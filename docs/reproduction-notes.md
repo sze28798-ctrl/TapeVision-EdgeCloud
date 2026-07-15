@@ -25,16 +25,18 @@ TapeVision EdgeCloud 来源于 2024 年 5 月到 8 月实习期间接触的电�
 - 有界推理队列提供背压，推理积压时丢弃最旧帧，优先保证延迟。
 - TensorRT YOLOv8 engine 执行边缘侧推理。
 - 置信度阈值和缺陷类别策略已支持运行时配置：`TV_DEFECT_THRESHOLD` 默认 `0.80`，`TV_DEFECT_CLASS_ID` 默认 `-1`（不限制类别）。这两个默认值只用于演示，仍需基于验证集校准。
-- 缺陷证据图写入 `${TV_LAKE_PATH}/evidence/`。
-- 轻量事件索引写入 `TV_LAKE_PATH` 下的 `defect_db.csv`；该路径挂载 JuiceFS 时由 Redis + MinIO/S3 承载，否则写入本地 fallback。
-- 证据图片或 CSV 写入失败时落盘到 `${TV_LAKE_PATH}/pending_defects/` 并后台重试；该路径挂载 JuiceFS 时由 JuiceFS 承载，否则是本地 fallback。
-- pending 文件只在证据图片和 CSV 写入都成功后删除。恢复采用至少一次语义，故障边界上可能产生重复图片或事件行。
+- 缺陷证据图按 S3 对象语义写入 MinIO/S3，事件索引里只保存 `s3://bucket/key`，不保存图片二进制。
+- 事件索引按 MySQL 表语义保存，核心字段包括时间、帧号、类别、置信度、证据图 URI 和对象名。
+- Redis 用作事件通知或热缓存入口，让后续告警、看板或复判服务可以快速消费新缺陷事件。
+- 默认构建为了降低本地构建门槛，用本地 replay 文件模拟 MinIO、MySQL、Redis；`TAPEVISION_USE_REAL_STORAGE_CLIENTS=ON` 构建会切到 AWS SDK for C++ S3Client、MySQL Connector/C++ 和 hiredis。
+- 证据图片、事件索引或 Redis 通知任一步失败时，证据图和元数据会落盘到本地 pending spool 并后台重试。
+- pending 文件只在 MinIO、MySQL、Redis 三步都成功后删除。恢复采用至少一次语义；MySQL 事件使用稳定 `event_id` 和 upsert，Redis 通知仍建议消费者按 `event_id` 去重。
 
 ## 没有声称什么
 
 - 没有声称仓库中的样例视频或帧就是原始工业生产数据。
 - 没有声称当前阈值已经由完整验证集校准。
-- 没有声称 `defect_db.csv` 是生产级高并发数据库。
+- 没有声称默认 replay 模式就是生产级 MinIO、MySQL、Redis 客户端；真实客户端模式需要安装对应开发库并做集成验证。
 - 没有声称复现版等同于原公司的完整生产系统。
 
 ## 面试时的推荐表述

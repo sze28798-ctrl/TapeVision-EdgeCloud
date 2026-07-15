@@ -74,11 +74,6 @@ struct PipelineMetrics {
 };
 
 bool validate_startup_config(const AppConfig& config) {
-    if (!is_mount_point(config.lake_path)) {
-        std::cerr << "[Main] warning: " << config.lake_path
-                  << " is not a mount point; defect_db.csv will be written to local filesystem" << std::endl;
-    }
-
     const FrameConfigValidation frame_validation =
         validate_frame_configuration(config.frame_width,
                                      config.frame_height,
@@ -145,7 +140,18 @@ int PipelineApp::run() {
     BlockingQueue<FrameContext> infer_queue(config_.infer_queue_capacity);
     BlockingQueue<FrameContext> storage_queue(config_.storage_queue_capacity);
     PipelineMetrics metrics;
-    StorageService storage_service(config_.lake_path);
+    StorageConfig storage_config;
+    storage_config.pending_spool_path = config_.pending_spool_path;
+    storage_config.minio_object_root = config_.minio_object_root;
+    storage_config.minio_bucket = config_.minio_bucket;
+    storage_config.mysql_event_log_path = config_.mysql_event_log_path;
+    storage_config.redis_event_log_path = config_.redis_event_log_path;
+    storage_config.minio_endpoint = config_.minio_endpoint;
+    storage_config.minio_access_key = config_.minio_access_key;
+    storage_config.minio_secret_key = config_.minio_secret_key;
+    storage_config.mysql_dsn = config_.mysql_dsn;
+    storage_config.redis_url = config_.redis_url;
+    StorageService storage_service(storage_config);
     WatchdogHandler watchdog(3000);
     watchdog.register_thread("mock_camera");
     watchdog.register_thread("trt_inference");

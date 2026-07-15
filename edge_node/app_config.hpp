@@ -5,7 +5,16 @@
 
 extern const char* const kVideoPath;
 extern const char* const kYoloV8EnginePath;
-extern const char* const kLakePath;
+extern const char* const kPendingSpoolPath;
+extern const char* const kMinioObjectRoot;
+extern const char* const kMinioBucket;
+extern const char* const kMySqlEventLogPath;
+extern const char* const kRedisEventLogPath;
+extern const char* const kMinioEndpoint;
+extern const char* const kMinioAccessKey;
+extern const char* const kMinioSecretKey;
+extern const char* const kMySqlDsn;
+extern const char* const kRedisUrl;
 extern const bool kLoopVideoInput;
 extern const float kDefectThreshold;
 extern const int kDefectClassId;
@@ -19,7 +28,16 @@ extern const std::size_t kStorageQueueCapacity;
 struct AppConfig {
     std::string video_path;
     std::string engine_path;
-    std::string lake_path;
+    std::string pending_spool_path;
+    std::string minio_object_root;
+    std::string minio_bucket;
+    std::string mysql_event_log_path;
+    std::string redis_event_log_path;
+    std::string minio_endpoint;
+    std::string minio_access_key;
+    std::string minio_secret_key;
+    std::string mysql_dsn;
+    std::string redis_url;
     bool loop_video_input;
     float defect_threshold;
     int defect_class_id;

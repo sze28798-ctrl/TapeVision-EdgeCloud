@@ -1,5 +1,6 @@
 # Build outputs
 edge_node/build/
+edge_node/build-*/
 **/build/
 CMakeFiles/
 CMakeCache.txt
@@ -13,6 +14,10 @@ third_party/
 
 # Local storage service data
 central_cloud/demo_data/
+central_cloud/minio_objects/
+central_cloud/mysql/
+central_cloud/redis/
+central_cloud/pending_spool/
 central_cloud/juicefs_meta/
 central_cloud/mount_point/
 central_cloud/backup/

@@ -23,7 +23,7 @@ struct PendingDefectEvent {
 
 class PendingDefectStore {
 public:
-    explicit PendingDefectStore(const std::string& lake_path);
+    explicit PendingDefectStore(const std::string& pending_spool_path);
 
     bool enqueue_failed_storage(uint64_t frame_id,
                                 float confidence,

@@ -27,7 +27,7 @@
 
 这是一个电子元器件包装材料纸带缺陷检测的个人复现项目。真实实习场景是工业外观检测，但原始产线数据、相机环境和公司代码不能公开，所以我用视频连续帧模拟相机输入，复现边缘侧处理链路。
 
-我主要做的是 C++ 边缘节点工程：采集线程持续读帧，推理线程接 TensorRT 做检测，存储线程把缺陷证据图写到 `TV_LAKE_PATH/evidence/`，并把事件写到 `TV_LAKE_PATH/defect_db.csv`。如果图片或事件写入失败，会把图片和元数据保存到 pending 目录，后台线程后续重试。
+我主要做的是 C++ 边缘节点工程：采集线程持续读帧，推理线程接 TensorRT 做检测，存储线程把缺陷证据图写到 MinIO/S3，把事件索引写到 MySQL，再通过 Redis 发事件通知。如果图片、索引或通知写入失败，会把图片和元数据保存到本地 pending spool，后台线程后续重试。
 
 **专业一点再补一句**
 
@@ -64,7 +64,7 @@
 **项目代码在哪里**
 
 - [reproduction-notes.md](reproduction-notes.md#L1)：项目复现边界说明。
-- [app_config.cpp](../edge_node/app_config.cpp#L9)：默认视频、engine、lake path 等复现配置。
+- [app_config.cpp](../edge_node/app_config.cpp#L9)：默认视频、engine、pending、MinIO、MySQL、Redis 等复现配置。
 
 **如果他继续追问**
 
@@ -81,7 +81,7 @@
 
 我觉得最能体现 C++ 后端能力的不是单次模型调用，而是有限资源下的并发流水线和故障恢复。
 
-视频帧是连续来的，图像对象又很大，所以我用对象池控制同时在系统里流转的图像数量；推理队列是有容量的，满了会丢最旧的待推理帧来限制延迟；已经识别为缺陷的帧进入存储队列后不能随便丢，写证据图或写 CSV 失败时会先落 pending，再由后台线程恢复。
+视频帧是连续来的，图像对象又很大，所以我用对象池控制同时在系统里流转的图像数量；推理队列是有容量的，满了会丢最旧的待推理帧来限制延迟；已经识别为缺陷的帧进入存储队列后不能随便丢，写 MinIO 证据图、MySQL 索引或 Redis 通知失败时会先落 pending，再由后台线程恢复。
 
 **专业一点再补一句**
 
@@ -320,9 +320,9 @@ cv_not_empty_.wait(lock, [this]() {
 
 **你可以这样答**
 
-磁盘、挂载点或 CSV 写入都可能临时失败。如果失败后直接丢掉，已经识别出来的缺陷证据就没了。我的做法是把证据图和必要元数据写到 `TV_LAKE_PATH/pending_defects`，变成一个可重试任务。
+对象存储、数据库、Redis 或本地磁盘都可能临时失败。如果失败后直接丢掉，已经识别出来的缺陷证据就没了。我的做法是把证据图和必要元数据写到本地 pending spool，变成一个可重试任务。
 
-pending 元数据里保存 frame id、置信度、类别、对象名和图片路径。后台线程周期性扫描 pending，重新写入证据图，成功后再补写 CSV 事件。
+pending 元数据里保存 frame id、置信度、类别、对象名和图片路径。后台线程周期性扫描 pending，重新写入 MinIO 证据图、MySQL 事件索引和 Redis 通知。
 
 **专业一点再补一句**
 
@@ -345,28 +345,29 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **先用人话理解**
 
-代码只认一个根目录：`TV_LAKE_PATH`。证据图片写到它下面的 `evidence/`，索引写到它下面的 `defect_db.csv`，失败恢复数据写到它下面的 `pending_defects/`。
+三类数据分开存。图片很大，放对象存储；事件要查询，放数据库；通知和热点状态，放 Redis；失败恢复放边缘本地磁盘。
 
 **你可以这样答**
 
-正常路径下，缺陷证据图写到 `${TV_LAKE_PATH}/evidence/`。CSV 事件里只保存 `image_ref`，例如 `evidence/defect_frame_xxx.jpg`，不直接保存图片二进制。
+正常路径下，缺陷证据图按 S3 对象语义写到 MinIO，事件索引写到 MySQL，Redis 负责发布新缺陷事件或保存热状态。MySQL 里只保存 `image_uri`，例如 `s3://tapevision-evidence/defect_frame_xxx.jpg`，不直接保存图片二进制。
 
-如果部署时 `TV_LAKE_PATH` 是 JuiceFS 挂载点，底层就是 Redis 保存 JuiceFS 元数据，MinIO/S3 保存文件块；如果没挂载，代码会退化成本地目录并打印 warning。
+默认构建为了减少依赖，`storage_backends.cpp` 里用本地 replay 文件模拟这些外部系统：MinIO 是对象目录，MySQL 是 SQL replay 日志，Redis 是 stream command replay 日志。项目也提供了 `TAPEVISION_USE_REAL_STORAGE_CLIENTS=ON` 模式，会编译 `storage_backends_sdk.cpp`，用 AWS SDK for C++ S3Client 连接 MinIO/S3，用 MySQL Connector/C++ 写事件 upsert，用 hiredis 发 Redis `XADD`。
 
 **专业一点再补一句**
 
-准确说法是“代码写 `TV_LAKE_PATH`”，不能说所有环境下一定经过 JuiceFS。
+准确说法是“项目按 MinIO + MySQL + Redis 的职责划分建模”，默认 replay 便于本地编译，SDK 模式用于真实服务接入。
 
 **项目代码在哪里**
 
-- [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)：把证据图写到 `evidence/`。
-- [event_logger.cpp](../edge_node/event_logger.cpp#L60)：CSV 写到 `lake_path/defect_db.csv`。
-- [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L76)：检查 lake path 是否是挂载点。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L83)：组织“证据图 -> 事件索引 -> Redis 通知”的顺序。
+- [storage_backends.cpp](../edge_node/storage_backends.cpp#L88)：默认 replay 适配器。
+- [storage_backends_sdk.cpp](../edge_node/storage_backends_sdk.cpp#L200)：真实 SDK 适配器。
+- [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L132)：本地 pending spool。
 
 **如果他继续追问**
 
-- 问：JuiceFS 或挂载点异常怎么办？
-- 答：写入失败时会转入 pending，保存图片和元数据，后台重试。生产环境还需要补磁盘上限和告警。
+- 问：MinIO、MySQL 或 Redis 异常怎么办？
+- 答：任一步失败都会转入 pending，保存图片和元数据，后台重试。生产环境还需要补磁盘上限、告警、重试退避和幂等键。
 
 ## 二、进阶追问 8 题
 
@@ -380,7 +381,7 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 推理队列里的是还没确认是否有缺陷的原始帧，满了丢旧帧是为了控制实时延迟。但存储队列里的任务已经被模型判定为缺陷，包含证据图、置信度和类别。如果这个阶段也丢，等于系统发现了缺陷却没有保存证据。
 
-所以存储队列使用普通阻塞 `push`。证据或 CSV 写入失败时，也不是直接丢，而是写 pending 后重试。
+所以存储队列使用普通阻塞 `push`。证据图、MySQL 索引或 Redis 通知失败时，也不是直接丢，而是写 pending 后重试。
 
 **项目代码在哪里**
 
@@ -460,20 +461,19 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 **你可以这样答**
 
-当前 pending 恢复流程是：先写证据图片，再写 CSV，最后清理 pending。只有这几步都完成，任务才算结束。如果中间崩溃，pending 还在，后续会重试。
+当前 pending 恢复流程是：先写 MinIO 证据图片，再写 MySQL 事件索引，再发 Redis 通知，最后清理 pending。只有这几步都完成，任务才算结束。如果中间崩溃，pending 还在，后续会重试。
 
-这能减少遗漏，但不能保证完全不重复。比如证据图片已经写成功，程序在写 CSV 前崩溃，重试时可能再次写图片。或者 CSV 已写成功，清理 pending 前崩溃，重试时可能再次追加事件。
+这能减少遗漏，但不能保证完全不重复。比如证据图片已经写成功，程序在写 MySQL 前崩溃，重试时可能再次写同一个对象。或者 MySQL 已写成功，清理 pending 前崩溃，重试时可能再次写事件或再次发 Redis 通知。
 
 **专业一点再补一句**
 
-图片写入、CSV append、pending 清理不是同一个事务，所以当前语义是 at-least-once。
+对象存储、数据库、Redis 和本地 pending 清理不是同一个事务，所以当前语义是 at-least-once。
 
 **项目代码在哪里**
 
-- [storage_service.cpp](../edge_node/storage_service.cpp#L144)：重试时重新写证据图片。
-- [storage_service.cpp](../edge_node/storage_service.cpp#L151)：证据写入成功后写 CSV。
-- [storage_service.cpp](../edge_node/storage_service.cpp#L161)：最后清理 pending。
-- [event_logger.cpp](../edge_node/event_logger.cpp#L63)：CSV append，没有唯一约束。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L142)：重试时重新写证据图片。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L168)：三步成功后清理 pending。
+- [storage_backends.cpp](../edge_node/storage_backends.cpp#L128)：默认 replay SQL 也写出 `event_id` 和 upsert 语义。
 
 ### 18. 面试官可能问：如果要避免重复对象和重复事件，你会怎么改？
 
@@ -485,49 +485,51 @@ pending 元数据里保存 frame id、置信度、类别、对象名和图片路
 
 我会给每个缺陷事件生成一个稳定的 `event_id`，例如设备 ID、帧号、时间窗口和检测框信息的组合哈希。证据图片用固定文件名或对象 key，重试时写到同一个位置；事件存储换成数据库，使用 `event_id` 做唯一键或 upsert。
 
-这样同一个任务执行多次，最终效果也接近执行一次。当前 CSV append 做不到可靠幂等，所以这是生产化需要改的地方。
+这样同一个任务执行多次，最终效果也接近执行一次。当前 MySQL 写入已经按 `event_id` upsert 设计；Redis 通知仍是 at-least-once，生产消费者需要按 `event_id` 去重。
 
 **项目代码在哪里**
 
 - [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L302)：当前对象名含时间戳和 frame id。
-- [event_logger.cpp](../edge_node/event_logger.cpp#L69)：CSV 表头没有 `event_id`。
-- [event_logger.cpp](../edge_node/event_logger.cpp#L72)：当前事件是追加写入。
+- [storage_backends.cpp](../edge_node/storage_backends.cpp#L128)：MySQL replay SQL 写出 `event_id` 和 `ON DUPLICATE KEY UPDATE`。
+- [storage_backends_sdk.cpp](../edge_node/storage_backends_sdk.cpp#L286)：真实 MySQL Connector/C++ 模式创建 `event_id` 主键并 upsert。
+- [storage_backends.cpp](../edge_node/storage_backends.cpp#L160)：Redis 事件携带 `event_id`，供消费者去重。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L176)：pending 元数据里没有稳定 `event_id`。
 
-### 19. 面试官可能问：为什么现在不单独做存储 worker 了？
+### 19. 面试官可能问：为什么把 MinIO、MySQL、Redis 封装成适配器？
 
 **先用人话理解**
 
-你的代码现在不直接调用对象存储 API，而是写 `TV_LAKE_PATH`。如果这个路径是 JuiceFS 挂载点，远端对象存储细节已经交给 JuiceFS。
+主流程不应该到处散落“怎么连 MinIO、怎么拼 SQL、怎么发 Redis”。主流程只应该表达业务顺序：先保存证据，再写索引，再发通知。
 
 **你可以这样答**
 
-我把存储路径简化成“写证据图文件，再写 CSV 索引”。C++ 主流程不再关心 MinIO 的 HTTP API，也不再维护额外 uploader worker。这样代码更容易读：边缘节点只面对文件系统语义，底层由 JuiceFS 把文件块落到 MinIO/S3，并用 Redis 管元数据。
+我把存储拆成三个很窄的适配器：`MinioEvidenceStore` 负责证据图，`MySqlEventStore` 负责事件索引，`RedisEventQueue` 负责通知。`StorageService` 只关心调用顺序和失败兜底，不关心具体客户端细节。
 
-这不是说异步不重要，而是当前复现版更需要把主链路讲清楚。如果后续证据写入成为瓶颈，可以再把 `EvidenceStore` 后面接一个专门的存储 worker 或批量写入队列。
+当前默认实现为了本地可编译，用 replay 文件模拟外部系统。真实客户端实现放在 `storage_backends_sdk.cpp`，通过 CMake 开关启用，只替换适配器内部，不把 SDK 细节塞回流水线主逻辑。
 
 **项目代码在哪里**
 
-- [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)：写证据图文件。
-- [storage_service.cpp](../edge_node/storage_service.cpp#L93)：存储服务调用 `EvidenceStore`。
-- [infra/README.md](../infra/README.md#L46)：Redis + MinIO 作为 JuiceFS 后端。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L83)：主流程调用三个存储适配器。
+- [storage_backends.hpp](../edge_node/storage_backends.hpp#L17)：三个适配器的接口。
+- [storage_backends.cpp](../edge_node/storage_backends.cpp#L88)：默认 replay 实现。
+- [storage_backends_sdk.cpp](../edge_node/storage_backends_sdk.cpp#L200)：真实客户端实现。
 
-### 20. 面试官可能问：既然是写文件，为什么还要 pending 重试？
+### 20. 面试官可能问：既然有 MinIO、MySQL、Redis，为什么还要 pending 重试？
 
 **先用人话理解**
 
-写文件也可能失败。挂载点、磁盘、权限、目录创建、JPEG 编码、CSV append 都可能出问题。
+外部服务不是永远可用。网络抖动、服务重启、权限、磁盘、JPEG 编码、数据库写入、Redis 写入都可能失败。
 
 **你可以这样答**
 
-证据图片已经被识别为缺陷后，我不希望一次写文件失败就直接丢证据。所以正常路径写 `evidence/` 和 `defect_db.csv`，任何一步失败都会把证据图和元数据写入 `pending_defects/`，后台线程后续重试。
+证据图片已经被识别为缺陷后，我不希望一次外部存储失败就直接丢证据。所以正常路径写 MinIO、MySQL、Redis，任何一步失败都会把证据图和元数据写入本地 pending spool，后台线程后续重试。
 
 生产化时还要继续补：pending 磁盘上限、保留时间、错误分类、退避策略和告警。当前复现版先保证“识别出的缺陷证据不要因为一次失败直接消失”。
 
 **项目代码在哪里**
 
 - [storage_service.cpp](../edge_node/storage_service.cpp#L97)：证据写入失败后转 pending。
-- [storage_service.cpp](../edge_node/storage_service.cpp#L107)：CSV 写入失败后转 pending。
+- [storage_service.cpp](../edge_node/storage_service.cpp#L105)：索引或通知写入失败后转 pending。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L137)：保存失败存储任务。
 - [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L265)：后台 pending 重试线程。
 
@@ -571,7 +573,7 @@ BGR 8 位图像可以粗略按 `width * height * 3` 估算。默认 1920 x 1080 
 - [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L337)：主流程先 shutdown pool 和队列。
 - [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L340)：再 join 线程。
 
-### 23. 面试官可能问：写图片、写 CSV、清理 pending 各阶段崩溃分别会怎样？
+### 23. 面试官可能问：写图片、写 MySQL、发 Redis、清理 pending 各阶段崩溃分别会怎样？
 
 **先用人话理解**
 
@@ -579,9 +581,9 @@ pending 还在就会重试；边界位置崩溃可能重复，但一般不会直
 
 **你可以这样答**
 
-写图片前或写图片中崩溃，pending 仍在，重启后会重新写图片。图片写成功但 CSV 写入前崩溃，证据图可能已经存在，但 pending 仍在，重试可能重复写同名图片。CSV 写入成功但 pending 清理前崩溃，事件可能已经写过，重试可能追加重复事件。
+写图片前或写图片中崩溃，pending 仍在，重启后会重新写图片。图片写成功但 MySQL 写入前崩溃，证据图可能已经存在，但 pending 仍在，重试可能重复写同名对象。MySQL 写入成功但 Redis 通知前崩溃，重试可能重复写索引。Redis 通知成功但 pending 清理前崩溃，重试可能重复通知。
 
-清理过程中崩溃时，代码先把 `.pending` 改名为 `.recovered`，表示证据图片和事件已经完成，只剩本地清理。下次扫描会继续清理这个完成标记。
+清理过程中崩溃时，代码先把 `.pending` 改名为 `.recovered`，表示 MinIO、MySQL、Redis 都已经完成，只剩本地清理。下次扫描会继续清理这个完成标记。
 
 **项目代码在哪里**
 
@@ -597,7 +599,7 @@ pending 还在就会重试；边界位置崩溃可能重复，但一般不会直
 
 **你可以这样答**
 
-我会按阶段拆：采集、预处理、推理、证据绘制、JPEG 编码、证据写入、CSV 写入、pending 恢复。每个阶段记录耗时、吞吐和错误数。
+我会按阶段拆：采集、预处理、推理、证据绘制、JPEG 编码、MinIO 写入、MySQL 写入、Redis 写入、pending 恢复。每个阶段记录耗时、吞吐和错误数。
 
 当前代码已有一些基础计数，比如 captured、inferred、dropped_before_infer、stored_defects、pending_defects、recovered_defects，也打印推理延迟和队列大小。但还缺正式的指标导出、P95/P99、对象池可用数和 pending 最老任务年龄。
 
@@ -619,14 +621,14 @@ pending 还在就会重试；边界位置崩溃可能重复，但一般不会直
 
 当前复现版已经把入口、流水线编排、视频输入、预处理、TensorRT 检测、缺陷过滤和存储服务拆开了。生产化下一步我会继续拆更细的 worker 边界，比如 CaptureWorker、InferenceWorker、StorageWorker、RetryWorker、MetricsExporter。
 
-第二步补可靠性和可观测性：结构化日志、指标导出、pending 磁盘上限、重试退避、事件幂等键。第三步再替换真实相机 SDK、数据库事件表、对象存储鉴权和部署监控。
+第二步补可靠性和可观测性：结构化日志、指标导出、pending 磁盘上限、重试退避、事件幂等键。第三步再替换真实相机 SDK、真实 MinIO/MySQL/Redis 客户端、对象存储鉴权和部署监控。
 
 **项目代码在哪里**
 
 - [main_app.cpp](../edge_node/main_app.cpp#L17)：当前主程序只负责入口和启动 `PipelineApp`。
 - [pipeline_app.cpp](../edge_node/pipeline_app.cpp#L128)：`PipelineApp` 编排运行时流水线。
 - [app_config.cpp](../edge_node/app_config.cpp#L114)：配置加载已独立。
-- [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)：证据图写入已独立。
+- [storage_backends.cpp](../edge_node/storage_backends.cpp#L88)：证据图、事件索引和 Redis 通知已独立成适配器。
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L132)：pending 存储已独立。
 - [improvement-roadmap.md](improvement-roadmap.md#L1)：后续改进方向。
 
@@ -657,6 +659,6 @@ frame_source -> frame_preprocessor -> trt_detector -> defect_filter -> storage_s
 - [storage_service.cpp](../edge_node/storage_service.cpp#L83)
 - [pipeline_runtime.hpp](../edge_node/pipeline_runtime.hpp#L103)
 - [object_pool_buffer.hpp](../edge_node/object_pool_buffer.hpp#L13)
-- [evidence_store.cpp](../edge_node/evidence_store.cpp#L71)
-- [event_logger.cpp](../edge_node/event_logger.cpp#L54)
+- [storage_backends.cpp](../edge_node/storage_backends.cpp#L88)
+- [event_logger.cpp](../edge_node/event_logger.cpp#L8)
 - [pending_defect_store.cpp](../edge_node/pending_defect_store.cpp#L132)

@@ -6,8 +6,12 @@ enable_testing()
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(TAPEVISION_BUILD_EDGE_NODE "Build the CUDA/TensorRT edge-node executable" ON)
+option(TAPEVISION_USE_REAL_STORAGE_CLIENTS
+    "Use AWS SDK for C++ S3, MySQL Connector/C++ and hiredis instead of replay storage"
+    OFF)
 set(TENSORRT_ROOT
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/TensorRT-8.6.1.6"
     CACHE PATH
@@ -16,25 +20,67 @@ set(TENSORRT_ROOT
 find_package(OpenCV REQUIRED)
 find_package(Threads REQUIRED)
 
+set(TAPEVISION_STORAGE_BACKEND_SOURCE storage_backends.cpp)
+set(TAPEVISION_STORAGE_BACKEND_INCLUDE_DIRS "")
+set(TAPEVISION_STORAGE_BACKEND_LIBS "")
+
+if(TAPEVISION_USE_REAL_STORAGE_CLIENTS)
+    find_package(AWSSDK REQUIRED COMPONENTS s3)
+    find_path(MYSQLCPPCONN_INCLUDE_DIR
+        cppconn/driver.h
+    )
+    find_library(MYSQLCPPCONN_LIBRARY
+        NAMES mysqlcppconn
+    )
+    find_path(HIREDIS_INCLUDE_DIR
+        hiredis/hiredis.h
+    )
+    find_library(HIREDIS_LIBRARY
+        NAMES hiredis
+    )
+
+    if(NOT MYSQLCPPCONN_INCLUDE_DIR OR NOT MYSQLCPPCONN_LIBRARY)
+        message(FATAL_ERROR
+            "MySQL Connector/C++ was not found. Install mysql-connector-c++ development files.")
+    endif()
+    if(NOT HIREDIS_INCLUDE_DIR OR NOT HIREDIS_LIBRARY)
+        message(FATAL_ERROR
+            "hiredis was not found. Install hiredis development files.")
+    endif()
+
+    set(TAPEVISION_STORAGE_BACKEND_SOURCE storage_backends_sdk.cpp)
+    list(APPEND TAPEVISION_STORAGE_BACKEND_INCLUDE_DIRS
+        ${MYSQLCPPCONN_INCLUDE_DIR}
+        ${HIREDIS_INCLUDE_DIR}
+    )
+    list(APPEND TAPEVISION_STORAGE_BACKEND_LIBS
+        ${AWSSDK_LINK_LIBRARIES}
+        ${MYSQLCPPCONN_LIBRARY}
+        ${HIREDIS_LIBRARY}
+    )
+endif()
+
 add_executable(tapevision_edge_node_tests
     tests/app_config_event_logger_test.cpp
     app_config.cpp
     defect_filter.cpp
-    evidence_store.cpp
     event_logger.cpp
     frame_source.cpp
     frame_preprocessor.cpp
     pending_defect_store.cpp
+    ${TAPEVISION_STORAGE_BACKEND_SOURCE}
     storage_service.cpp
 )
 
 target_include_directories(tapevision_edge_node_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${TAPEVISION_STORAGE_BACKEND_INCLUDE_DIRS}
 )
 
 target_link_libraries(tapevision_edge_node_tests PRIVATE
     ${OpenCV_LIBS}
     Threads::Threads
+    ${TAPEVISION_STORAGE_BACKEND_LIBS}
 )
 
 add_test(NAME tapevision_edge_node_tests COMMAND tapevision_edge_node_tests)
@@ -79,11 +125,11 @@ if(TAPEVISION_BUILD_EDGE_NODE)
         trt_detector.cpp
         app_config.cpp
         defect_filter.cpp
-        evidence_store.cpp
         event_logger.cpp
         frame_source.cpp
         frame_preprocessor.cpp
         pending_defect_store.cpp
+        ${TAPEVISION_STORAGE_BACKEND_SOURCE}
         storage_service.cpp
         cuda_pipeline.cu
         watchdog_handler.cpp
@@ -98,6 +144,7 @@ if(TAPEVISION_BUILD_EDGE_NODE)
         ${CMAKE_CURRENT_SOURCE_DIR}/tensorrtx/yolov8/plugin
         ${TENSORRT_INCLUDE_DIR}
         ${OpenCV_INCLUDE_DIRS}
+        ${TAPEVISION_STORAGE_BACKEND_INCLUDE_DIRS}
     )
 
     target_link_libraries(tapevision_edge_node PRIVATE
@@ -107,6 +154,7 @@ if(TAPEVISION_BUILD_EDGE_NODE)
         cudart
         ${TENSORRT_NVINFER_LIBRARY}
         ${TENSORRT_NVINFER_PLUGIN_LIBRARY}
+        ${TAPEVISION_STORAGE_BACKEND_LIBS}
     )
 
     set_target_properties(tapevision_edge_node PROPERTIES

@@ -1,13 +1,12 @@
 #include "app_config.hpp"
 #include "defect_filter.hpp"
 #include "domain.hpp"
-#include "evidence_store.hpp"
-#include "event_logger.hpp"
 #include "frame_source.hpp"
 #include "frame_preprocessor.hpp"
 #include "object_pool_buffer.hpp"
 #include "pending_defect_store.hpp"
 #include "pipeline_runtime.hpp"
+#include "storage_backends.hpp"
 #include "storage_service.hpp"
 #include "trt_detector.hpp"
 
@@ -42,6 +41,16 @@ bool nearly_equal(float lhs, float rhs) {
 std::string read_file(const std::string& path) {
     std::ifstream in(path.c_str());
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+StorageConfig test_storage_config(const std::string& root) {
+    StorageConfig config;
+    config.pending_spool_path = root + "/pending_spool";
+    config.minio_object_root = root + "/minio_objects";
+    config.minio_bucket = "tapevision-evidence";
+    config.mysql_event_log_path = root + "/mysql/defect_events.sql";
+    config.redis_event_log_path = root + "/redis/defect_events.stream";
+    return config;
 }
 
 void expect_true(bool condition, const std::string& message) {
@@ -491,7 +500,16 @@ void test_frame_preprocessor_rejects_non_8_bit_depth() {
 void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     setenv("TV_VIDEO_PATH", "/tmp/tapevision/video.mp4", 1);
     setenv("TV_ENGINE_PATH", "/tmp/tapevision/model.engine", 1);
-    setenv("TV_LAKE_PATH", "/tmp/tapevision/lake", 1);
+    setenv("TV_PENDING_SPOOL_PATH", "/tmp/tapevision/pending", 1);
+    setenv("TV_MINIO_OBJECT_ROOT", "/tmp/tapevision/minio", 1);
+    setenv("TV_MINIO_BUCKET", "paper-tape-evidence", 1);
+    setenv("TV_MYSQL_EVENT_LOG_PATH", "/tmp/tapevision/mysql/events.sql", 1);
+    setenv("TV_REDIS_EVENT_LOG_PATH", "/tmp/tapevision/redis/events.stream", 1);
+    setenv("MINIO_ENDPOINT", "http://127.0.0.1:9000", 1);
+    setenv("MINIO_ACCESS_KEY", "tapevision", 1);
+    setenv("MINIO_SECRET_KEY", "tapevision123", 1);
+    setenv("MYSQL_DSN", "mysql://tapevision:tapevision123@127.0.0.1:3306/tapevision", 1);
+    setenv("REDIS_URL", "redis://127.0.0.1:6379/0", 1);
     setenv("TV_LOOP_VIDEO", "yes", 1);
     setenv("TV_DEFECT_THRESHOLD", "0.73", 1);
     setenv("TV_DEFECT_CLASS_ID", "2", 1);
@@ -506,7 +524,19 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
 
     expect_true(config.video_path == "/tmp/tapevision/video.mp4", "video path comes from environment");
     expect_true(config.engine_path == "/tmp/tapevision/model.engine", "engine path comes from environment");
-    expect_true(config.lake_path == "/tmp/tapevision/lake", "lake path comes from environment");
+    expect_true(config.pending_spool_path == "/tmp/tapevision/pending", "pending spool path comes from environment");
+    expect_true(config.minio_object_root == "/tmp/tapevision/minio", "MinIO object root comes from environment");
+    expect_true(config.minio_bucket == "paper-tape-evidence", "MinIO bucket comes from environment");
+    expect_true(config.mysql_event_log_path == "/tmp/tapevision/mysql/events.sql",
+                "MySQL event log path comes from environment");
+    expect_true(config.redis_event_log_path == "/tmp/tapevision/redis/events.stream",
+                "Redis event log path comes from environment");
+    expect_true(config.minio_endpoint == "http://127.0.0.1:9000", "MinIO endpoint comes from environment");
+    expect_true(config.minio_access_key == "tapevision", "MinIO access key comes from environment");
+    expect_true(config.minio_secret_key == "tapevision123", "MinIO secret key comes from environment");
+    expect_true(config.mysql_dsn == "mysql://tapevision:tapevision123@127.0.0.1:3306/tapevision",
+                "MySQL DSN comes from environment");
+    expect_true(config.redis_url == "redis://127.0.0.1:6379/0", "Redis URL comes from environment");
     expect_true(config.loop_video_input, "yes parses as true");
     expect_true(nearly_equal(config.defect_threshold, 0.73f), "defect threshold comes from environment");
     expect_true(config.defect_class_id == 2, "defect class id comes from environment");
@@ -548,7 +578,16 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
 
     unsetenv("TV_VIDEO_PATH");
     unsetenv("TV_ENGINE_PATH");
-    unsetenv("TV_LAKE_PATH");
+    unsetenv("TV_PENDING_SPOOL_PATH");
+    unsetenv("TV_MINIO_OBJECT_ROOT");
+    unsetenv("TV_MINIO_BUCKET");
+    unsetenv("TV_MYSQL_EVENT_LOG_PATH");
+    unsetenv("TV_REDIS_EVENT_LOG_PATH");
+    unsetenv("MINIO_ENDPOINT");
+    unsetenv("MINIO_ACCESS_KEY");
+    unsetenv("MINIO_SECRET_KEY");
+    unsetenv("MYSQL_DSN");
+    unsetenv("REDIS_URL");
     unsetenv("TV_LOOP_VIDEO");
     unsetenv("TV_DEFECT_THRESHOLD");
     unsetenv("TV_DEFECT_CLASS_ID");
@@ -560,71 +599,101 @@ void test_load_config_reads_environment_and_falls_back_on_invalid_values() {
     unsetenv("TV_STORAGE_QUEUE_CAPACITY");
 }
 
-void test_write_defect_log_writes_header_and_escapes_csv_fields() {
-    char dir_template[] = "/tmp/tapevision-log-test-XXXXXX";
+void test_minio_evidence_store_writes_s3_object() {
+    char dir_template[] = "/tmp/tapevision-minio-test-XXXXXX";
     char* dir = mkdtemp(dir_template);
-    expect_true(dir != nullptr, "mkdtemp creates a temporary directory");
+    expect_true(dir != nullptr, "mkdtemp creates a MinIO object root");
 
-    const bool written =
-        write_defect_log(42,
-                         0.91f,
-                         3,
-                         "http://127.0.0.1:9333/3,abc",
-                         "defect \"paper\" frame.jpg",
-                         dir);
-    expect_true(written, "defect log reports a successful durable write");
-
-    const std::string content = read_file(std::string(dir) + "/defect_db.csv");
-    expect_true(contains(content, "ts,frame_id,state,class_id,confidence,image_ref,object_name"),
-                "defect log has a header");
-    expect_true(contains(content, "42,HAS_DEFECT,3,0.91"), "defect log writes event fields");
-    expect_true(contains(content, "\"http://127.0.0.1:9333/3,abc\""), "image_ref is CSV escaped");
-    expect_true(contains(content, "\"defect \"\"paper\"\" frame.jpg\""), "object_name quotes are escaped");
-}
-
-void test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory() {
-    char file_template[] = "/tmp/tapevision-log-file-XXXXXX";
-    const int fd = mkstemp(file_template);
-    expect_true(fd >= 0, "mkstemp creates a non-directory lake path");
-    close(fd);
-
-    const bool written =
-        write_defect_log(43,
-                         0.92f,
-                         4,
-                         "http://127.0.0.1:9333/4,abc",
-                         "defect_frame_43.jpg",
-                         file_template);
-    expect_true(!written, "defect log reports failure for a non-directory lake path");
-}
-
-void test_evidence_store_writes_image_under_lake_path() {
-    char dir_template[] = "/tmp/tapevision-evidence-test-XXXXXX";
-    char* dir = mkdtemp(dir_template);
-    expect_true(dir != nullptr, "mkdtemp creates an evidence-store temporary directory");
-
-    EvidenceStore store(dir);
+    MinioEvidenceStore store(dir, "paper-tape-evidence");
     cv::Mat image(8, 8, CV_8UC3, cv::Scalar(100, 80, 60));
     std::string error;
 
     const EvidenceWriteResult result =
         store.write_evidence_image("nested/defect frame 11.jpg", image, &error);
 
-    expect_true(result.ok, "evidence image is written under lake path: " + error);
-    expect_true(result.image_ref == "evidence/defect_frame_11.jpg",
-                "evidence ref is a stable relative path");
-    expect_true(result.image_path.find("/evidence/defect_frame_11.jpg") != std::string::npos,
-                "evidence path points under evidence directory");
+    expect_true(result.ok, "MinIO evidence object is written: " + error);
+    expect_true(result.image_ref == "s3://paper-tape-evidence/defect_frame_11.jpg",
+                "evidence ref is an S3-style URI");
+    expect_true(result.image_path.find("/paper-tape-evidence/defect_frame_11.jpg") != std::string::npos,
+                "evidence object lands under the bucket directory");
     expect_true(static_cast<bool>(std::ifstream(result.image_path.c_str())),
-                "evidence image exists on disk");
+                "evidence object exists on disk in the local MinIO adapter");
 }
 
-void test_storage_service_writes_evidence_and_event_log() {
+void test_mysql_event_store_writes_insert_statement() {
+    char dir_template[] = "/tmp/tapevision-mysql-test-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates a MySQL replay directory");
+
+    MySqlEventStore store(std::string(dir) + "/mysql/defect_events.sql");
+    std::string error;
+    const bool written =
+        store.write_defect_event(42,
+                                 0.91f,
+                                 3,
+                                 "s3://paper-tape-evidence/defect_42.jpg",
+                                 "defect 'paper' frame.jpg",
+                                 &error);
+
+    expect_true(written, "MySQL event store writes replay SQL: " + error);
+    const std::string sql = read_file(std::string(dir) + "/mysql/defect_events.sql");
+    expect_true(contains(sql, "INSERT INTO defect_events"), "event index is a MySQL insert");
+    expect_true(contains(sql, "42, 'HAS_DEFECT', 3, 0.91"), "event insert stores defect fields");
+    expect_true(contains(sql, "s3://paper-tape-evidence/defect_42.jpg"), "event insert stores image URI");
+    expect_true(contains(sql, "defect \\'paper\\' frame.jpg"), "event insert escapes SQL quotes");
+}
+
+void test_mysql_event_store_writes_stable_event_id_and_upsert() {
+    char dir_template[] = "/tmp/tapevision-mysql-idempotent-test-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates a MySQL idempotency replay directory");
+
+    MySqlEventStore store(std::string(dir) + "/mysql/defect_events.sql");
+    std::string error;
+    const bool written =
+        store.write_defect_event(42,
+                                 0.91f,
+                                 3,
+                                 "s3://paper-tape-evidence/defect_42.jpg",
+                                 "defect_42.jpg",
+                                 &error);
+
+    expect_true(written, "MySQL event store writes idempotent replay SQL: " + error);
+    const std::string sql = read_file(std::string(dir) + "/mysql/defect_events.sql");
+    expect_true(contains(sql, "event_id"), "event insert includes event_id");
+    expect_true(contains(sql, "tapevision:42:3:defect_42.jpg"),
+                "event id is stable for the same defect event");
+    expect_true(contains(sql, "ON DUPLICATE KEY UPDATE"),
+                "event insert uses MySQL upsert semantics");
+}
+
+void test_redis_event_queue_writes_stream_command() {
+    char dir_template[] = "/tmp/tapevision-redis-test-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates a Redis replay directory");
+
+    RedisEventQueue queue(std::string(dir) + "/redis/defect_events.stream");
+    std::string error;
+    const bool published =
+        queue.publish_storage_event(43, 7, "defect_43.jpg", "s3://paper-tape-evidence/defect_43.jpg", &error);
+
+    expect_true(published, "Redis event queue writes replay stream command: " + error);
+    const std::string stream = read_file(std::string(dir) + "/redis/defect_events.stream");
+    expect_true(contains(stream, "XADD tapevision:defect-events"), "Redis event uses stream command shape");
+    expect_true(contains(stream, "frame_id 43"), "Redis event contains frame id");
+    expect_true(contains(stream, "event_id tapevision:43:7:defect_43.jpg"),
+                "Redis event contains stable event id");
+    expect_true(contains(stream, "s3://paper-tape-evidence/defect_43.jpg"),
+                "Redis event contains image URI");
+}
+
+void test_storage_service_writes_minio_mysql_and_redis() {
     char dir_template[] = "/tmp/tapevision-storage-service-ok-XXXXXX";
     char* dir = mkdtemp(dir_template);
     expect_true(dir != nullptr, "mkdtemp creates storage-service directory");
 
-    StorageService storage(dir);
+    const StorageConfig config = test_storage_config(dir);
+    StorageService storage(config);
     StorageRequest request;
     request.frame_id = 11;
     request.confidence = 0.91f;
@@ -637,24 +706,61 @@ void test_storage_service_writes_evidence_and_event_log() {
 
     expect_true(result.ok, "storage service stores defect successfully: " + result.error);
     expect_true(!result.pending_saved, "successful storage does not create pending event");
-    expect_true(result.image_ref == "evidence/defect_frame_11.jpg",
-                "storage returns evidence image ref");
-    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/defect_db.csv").c_str())),
-                "storage writes defect_db.csv");
+    expect_true(result.image_ref == "s3://tapevision-evidence/defect_frame_11.jpg",
+                "storage returns S3 evidence image ref");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) +
+        "/minio_objects/tapevision-evidence/defect_frame_11.jpg").c_str())),
+                "storage writes MinIO evidence object");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/mysql/defect_events.sql").c_str())),
+                "storage writes MySQL event replay log");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/redis/defect_events.stream").c_str())),
+                "storage writes Redis stream replay log");
     expect_true(storage.pending_count(10) == 0U, "no pending events remain after success");
 }
 
-void test_storage_service_persists_pending_when_evidence_write_fails() {
+void test_storage_service_creates_nested_storage_directories() {
+    char dir_template[] = "/tmp/tapevision-storage-service-nested-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates nested storage-service directory");
+
+    StorageConfig config;
+    config.pending_spool_path = std::string(dir) + "/var/lib/tapevision/pending/spool";
+    config.minio_object_root = std::string(dir) + "/var/lib/tapevision/minio/objects";
+    config.minio_bucket = "tapevision-evidence";
+    config.mysql_event_log_path = std::string(dir) + "/var/lib/tapevision/mysql/replay/events.sql";
+    config.redis_event_log_path = std::string(dir) + "/var/lib/tapevision/redis/replay/events.stream";
+
+    StorageService storage(config);
+    StorageRequest request;
+    request.frame_id = 21;
+    request.confidence = 0.91f;
+    request.class_id = 2;
+    request.object_name = "defect_frame_21.jpg";
+    request.evidence = cv::Mat(8, 8, CV_8UC3, cv::Scalar(80, 90, 100));
+
+    const StorageResult result = storage.store_defect(request);
+
+    expect_true(result.ok, "storage service creates nested backend paths: " + result.error);
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) +
+        "/var/lib/tapevision/minio/objects/tapevision-evidence/defect_frame_21.jpg").c_str())),
+                "nested MinIO object path is created");
+    expect_true(static_cast<bool>(std::ifstream(config.mysql_event_log_path.c_str())),
+                "nested MySQL replay path is created");
+    expect_true(static_cast<bool>(std::ifstream(config.redis_event_log_path.c_str())),
+                "nested Redis replay path is created");
+}
+
+void test_storage_service_persists_pending_when_minio_write_fails() {
     char dir_template[] = "/tmp/tapevision-storage-service-evidence-XXXXXX";
     char* dir = mkdtemp(dir_template);
     expect_true(dir != nullptr, "mkdtemp creates evidence-failure directory");
 
-    const std::string evidence_blocker_path = std::string(dir) + "/evidence";
-    int fd = open(evidence_blocker_path.c_str(), O_CREAT | O_WRONLY, 0644);
-    expect_true(fd >= 0, "file at evidence path blocks evidence directory creation");
+    const StorageConfig config = test_storage_config(dir);
+    int fd = open(config.minio_object_root.c_str(), O_CREAT | O_WRONLY, 0644);
+    expect_true(fd >= 0, "file at MinIO object root blocks bucket directory creation");
     close(fd);
 
-    StorageService storage(dir);
+    StorageService storage(config);
     StorageRequest request;
     request.frame_id = 12;
     request.confidence = 0.92f;
@@ -664,22 +770,25 @@ void test_storage_service_persists_pending_when_evidence_write_fails() {
 
     const StorageResult result = storage.store_defect(request);
 
-    expect_true(!result.ok, "storage reports evidence write failure");
+    expect_true(!result.ok, "storage reports MinIO write failure");
     expect_true(result.pending_saved,
-                "evidence failure saves pending event when lake root is valid");
+                "MinIO failure saves pending event to local spool");
     expect_true(storage.pending_count(10) == 1U, "evidence failure pending event is discoverable");
-    expect_true(contains(result.error, "evidence"),
-                "storage result names evidence step");
+    expect_true(contains(result.error, "evidence") || contains(result.error, "MinIO"),
+                "storage result names object storage step");
 }
 
-void test_storage_service_persists_pending_when_csv_write_fails() {
-    char dir_template[] = "/tmp/tapevision-storage-service-csv-XXXXXX";
+void test_storage_service_persists_pending_when_mysql_write_fails() {
+    char dir_template[] = "/tmp/tapevision-storage-service-mysql-XXXXXX";
     char* dir = mkdtemp(dir_template);
-    expect_true(dir != nullptr, "mkdtemp creates CSV-failure directory");
-    expect_true(mkdir((std::string(dir) + "/defect_db.csv").c_str(), 0755) == 0,
-                "directory at defect_db.csv path forces CSV write failure");
+    expect_true(dir != nullptr, "mkdtemp creates MySQL-failure directory");
+    const StorageConfig config = test_storage_config(dir);
+    expect_true(mkdir((std::string(dir) + "/mysql").c_str(), 0755) == 0,
+                "MySQL replay parent directory is created");
+    expect_true(mkdir(config.mysql_event_log_path.c_str(), 0755) == 0,
+                "directory at MySQL replay log path forces event write failure");
 
-    StorageService storage(dir);
+    StorageService storage(config);
     StorageRequest request;
     request.frame_id = 13;
     request.confidence = 0.93f;
@@ -689,8 +798,8 @@ void test_storage_service_persists_pending_when_csv_write_fails() {
 
     const StorageResult result = storage.store_defect(request);
 
-    expect_true(!result.ok, "storage reports CSV write failure");
-    expect_true(result.pending_saved, "CSV failure saves pending event");
+    expect_true(!result.ok, "storage reports MySQL write failure");
+    expect_true(result.pending_saved, "MySQL failure saves pending event");
     expect_true(storage.pending_count(10) == 1U, "one pending event is discoverable");
 }
 
@@ -699,14 +808,15 @@ void test_storage_service_retry_pending_recovers_event() {
     char* dir = mkdtemp(dir_template);
     expect_true(dir != nullptr, "mkdtemp creates retry directory");
 
-    PendingDefectStore pending_store(dir);
+    const StorageConfig config = test_storage_config(dir);
+    PendingDefectStore pending_store(config.pending_spool_path);
     cv::Mat image(8, 8, CV_8UC3, cv::Scalar(90, 70, 50));
     std::string error;
     const bool saved = pending_store.enqueue_failed_storage(
         14, 0.94f, 5, "defect_frame_14.jpg", image, &error);
     expect_true(saved, "retry setup persists pending event: " + error);
 
-    StorageService storage(dir);
+    StorageService storage(config);
     expect_true(storage.pending_count(10) == 1U, "pending event exists before retry");
 
     const PendingRecoveryResult result = storage.retry_pending(10);
@@ -715,10 +825,11 @@ void test_storage_service_retry_pending_recovers_event() {
     expect_true(result.recovered == 1U, "retry recovers one pending event");
     expect_true(result.still_pending == 0U, "retry leaves no event pending");
     expect_true(storage.pending_count(10) == 0U, "pending count drops after retry");
-    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/evidence/defect_frame_14.jpg").c_str())),
-                "retry writes evidence image");
-    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/defect_db.csv").c_str())),
-                "retry writes defect_db.csv");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) +
+        "/minio_objects/tapevision-evidence/defect_frame_14.jpg").c_str())),
+                "retry writes MinIO evidence object");
+    expect_true(static_cast<bool>(std::ifstream((std::string(dir) + "/mysql/defect_events.sql").c_str())),
+                "retry writes MySQL event replay log");
 }
 
 void test_pending_defect_store_persists_failed_storage_for_retry() {
@@ -738,7 +849,7 @@ void test_pending_defect_store_persists_failed_storage_for_retry() {
     expect_true(pending[0].frame_id == 7, "pending event preserves frame id");
     expect_true(pending[0].class_id == 2, "pending event preserves class id");
     expect_true(pending[0].object_name == "defect_frame_7.jpg", "pending event preserves object name");
-    expect_true(pending[0].image_path.find("pending_defects/images/defect_frame_7.jpg") != std::string::npos,
+    expect_true(pending[0].image_path.find("/images/defect_frame_7.jpg") != std::string::npos,
                 "pending event points to local evidence image");
 
     const bool removed = store.mark_recovered(pending[0], &error);
@@ -746,15 +857,29 @@ void test_pending_defect_store_persists_failed_storage_for_retry() {
     expect_true(store.load_pending(10).empty(), "pending event no longer appears after recovery");
 }
 
+void test_pending_defect_store_creates_nested_spool_directories() {
+    char dir_template[] = "/tmp/tapevision-pending-nested-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    expect_true(dir != nullptr, "mkdtemp creates a nested pending-store temporary directory");
+
+    PendingDefectStore store(std::string(dir) + "/var/lib/tapevision/pending/spool");
+    cv::Mat image(8, 8, CV_8UC3, cv::Scalar(10, 20, 30));
+    std::string error;
+
+    const bool saved = store.enqueue_failed_storage(22, 0.86f, 2, "defect_frame_22.jpg", image, &error);
+    expect_true(saved, "pending store creates nested spool directories: " + error);
+    expect_true(store.load_pending(10).size() == 1U,
+                "nested pending spool event is discoverable");
+}
+
 void test_pending_defect_store_cleans_image_when_metadata_publish_fails() {
     char dir_template[] = "/tmp/tapevision-pending-publish-fail-XXXXXX";
     char* dir = mkdtemp(dir_template);
     expect_true(dir != nullptr, "mkdtemp creates publish-failure directory");
 
-    const std::string root_dir = std::string(dir) + "/pending_defects";
+    const std::string root_dir = std::string(dir);
     const std::string image_dir = root_dir + "/images";
     const std::string meta_dir = root_dir + "/meta";
-    expect_true(mkdir(root_dir.c_str(), 0755) == 0, "pending root directory is created");
     expect_true(mkdir(image_dir.c_str(), 0755) == 0, "pending image directory is created");
     expect_true(mkdir(meta_dir.c_str(), 0755) == 0, "pending meta directory is created");
 
@@ -983,14 +1108,17 @@ int main() {
     test_frame_preprocessor_rejects_unsupported_channel_count();
     test_frame_preprocessor_rejects_non_8_bit_depth();
     test_load_config_reads_environment_and_falls_back_on_invalid_values();
-    test_write_defect_log_writes_header_and_escapes_csv_fields();
-    test_write_defect_log_reports_failure_when_lake_path_is_not_a_directory();
-    test_evidence_store_writes_image_under_lake_path();
-    test_storage_service_writes_evidence_and_event_log();
-    test_storage_service_persists_pending_when_evidence_write_fails();
-    test_storage_service_persists_pending_when_csv_write_fails();
+    test_minio_evidence_store_writes_s3_object();
+    test_mysql_event_store_writes_insert_statement();
+    test_mysql_event_store_writes_stable_event_id_and_upsert();
+    test_redis_event_queue_writes_stream_command();
+    test_storage_service_writes_minio_mysql_and_redis();
+    test_storage_service_creates_nested_storage_directories();
+    test_storage_service_persists_pending_when_minio_write_fails();
+    test_storage_service_persists_pending_when_mysql_write_fails();
     test_storage_service_retry_pending_recovers_event();
     test_pending_defect_store_persists_failed_storage_for_retry();
+    test_pending_defect_store_creates_nested_spool_directories();
     test_pending_defect_store_cleans_image_when_metadata_publish_fails();
     test_pending_defect_store_keeps_metadata_when_image_cleanup_fails();
     test_pending_defect_store_preserves_image_when_cleanup_transition_fails();

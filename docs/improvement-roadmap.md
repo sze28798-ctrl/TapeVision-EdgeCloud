@@ -21,12 +21,14 @@
 
 ## 存储和查询
 
-- 将 `defect_db.csv` 替换为 PostgreSQL、ClickHouse 或日志系统。
+- 为真实 MySQL 事件表补正式迁移脚本、复判状态字段和索引策略；当前 SDK 模式已使用 `event_id` upsert。
+- 为 SDK 模式增加 Docker 集成测试，覆盖 MinIO 上传、MySQL upsert、Redis XADD 和 pending 重试。
+- 评估 ClickHouse 或日志系统是否更适合长期统计分析；MySQL 仍保留复判流转和审计查询。
 - 增加复判状态、班次、设备 ID、材料批次和缺陷类别名称。
 - 为证据图片增加生命周期策略，区分热数据和归档数据。
 
 ## 代码结构
 
 - 将 `main_app.cpp` 拆分为 capture、inference、storage、metrics 四个模块。
-- 为上传、CSV 写入和 pending 清理之间的恢复状态机增加可注入依赖与端到端故障测试。
+- 为 MinIO 写入、MySQL 索引、Redis 通知和 pending 清理之间的恢复状态机增加可注入依赖与端到端故障测试。
 - 明确 `cuda_pipeline.cu` 的定位：接入主链路或移动到实验目录。

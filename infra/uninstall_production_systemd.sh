@@ -6,10 +6,10 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-systemctl stop tapevision-edge-node tapevision-juicefs tapevision-minio tapevision-redis 2>/dev/null || true
-systemctl disable tapevision-edge-node tapevision-juicefs tapevision-minio tapevision-redis 2>/dev/null || true
+systemctl stop tapevision-edge-node tapevision-mysql tapevision-minio tapevision-redis 2>/dev/null || true
+systemctl disable tapevision-edge-node tapevision-mysql tapevision-minio tapevision-redis 2>/dev/null || true
 rm -f /etc/systemd/system/tapevision-edge-node.service \
-      /etc/systemd/system/tapevision-juicefs.service \
+      /etc/systemd/system/tapevision-mysql.service \
       /etc/systemd/system/tapevision-minio.service \
       /etc/systemd/system/tapevision-redis.service
 systemctl daemon-reload

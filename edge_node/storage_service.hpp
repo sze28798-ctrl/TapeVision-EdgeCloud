@@ -8,6 +8,21 @@
 #include <opencv2/core.hpp>
 
 #include "domain.hpp"
+#include "pending_defect_store.hpp"
+#include "storage_backends.hpp"
+
+struct StorageConfig {
+    std::string pending_spool_path;
+    std::string minio_object_root;
+    std::string minio_bucket;
+    std::string mysql_event_log_path;
+    std::string redis_event_log_path;
+    std::string minio_endpoint;
+    std::string minio_access_key;
+    std::string minio_secret_key;
+    std::string mysql_dsn;
+    std::string redis_url;
+};
 
 struct StorageRequest {
     StorageRequest()
@@ -47,12 +62,16 @@ struct PendingRecoveryResult {
 
 class StorageService {
 public:
-    explicit StorageService(const std::string& lake_path);
+    explicit StorageService(const StorageConfig& config);
 
     StorageResult store_defect(const StorageRequest& request);
     PendingRecoveryResult retry_pending(std::size_t max_events);
     std::size_t pending_count(std::size_t max_events) const;
 
 private:
-    std::string lake_path_;
+    StorageConfig config_;
+    PendingDefectStore pending_store_;
+    MinioEvidenceStore minio_store_;
+    MySqlEventStore event_store_;
+    RedisEventQueue redis_events_;
 };

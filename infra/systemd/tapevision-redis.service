@@ -1,5 +1,5 @@
 [Unit]
-Description=TapeVision Redis metadata backend for JuiceFS
+Description=TapeVision Redis event stream and cache
 After=docker.service network-online.target
 Wants=docker.service network-online.target
 

@@ -7,10 +7,6 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-#include "evidence_store.hpp"
-#include "event_logger.hpp"
-#include "pending_defect_store.hpp"
-
 namespace {
 
 int best_class_id(const std::vector<DetectionBox>& detections, int fallback_class_id) {
@@ -77,8 +73,16 @@ bool save_pending(PendingDefectStore& pending_store,
 
 }  // namespace
 
-StorageService::StorageService(const std::string& lake_path)
-    : lake_path_(lake_path) {}
+StorageService::StorageService(const StorageConfig& config)
+    : config_(config),
+      pending_store_(config.pending_spool_path),
+      minio_store_(config.minio_object_root,
+                   config.minio_bucket,
+                   config.minio_endpoint,
+                   config.minio_access_key,
+                   config.minio_secret_key),
+      event_store_(config.mysql_event_log_path, config.mysql_dsn),
+      redis_events_(config.redis_event_log_path, config.redis_url) {}
 
 StorageResult StorageService::store_defect(const StorageRequest& request) {
     StorageResult result;
@@ -90,14 +94,12 @@ StorageResult StorageService::store_defect(const StorageRequest& request) {
     cv::Mat evidence = request.evidence.clone();
     draw_evidence_overlay(evidence, request.detections);
 
-    EvidenceStore evidence_store(lake_path_);
     std::string error;
     const EvidenceWriteResult stored =
-        evidence_store.write_evidence_image(request.object_name, evidence, &error);
+        minio_store_.write_evidence_image(request.object_name, evidence, &error);
     if (!stored.ok) {
         result.error = "evidence write failed: " + error;
-        PendingDefectStore pending_store(lake_path_);
-        result.pending_saved = save_pending(pending_store, request, evidence, &error);
+        result.pending_saved = save_pending(pending_store_, request, evidence, &error);
         if (!result.pending_saved && !error.empty()) {
             result.error += "; pending save failed: " + error;
         }
@@ -105,15 +107,27 @@ StorageResult StorageService::store_defect(const StorageRequest& request) {
     }
 
     const int class_id = best_class_id(request.detections, request.class_id);
-    if (!write_defect_log(request.frame_id,
-                          request.confidence,
-                          class_id,
-                          stored.image_ref,
-                          request.object_name,
-                          lake_path_)) {
-        result.error = "event log write failed";
-        PendingDefectStore pending_store(lake_path_);
-        result.pending_saved = save_pending(pending_store, request, evidence, &error);
+    if (!event_store_.write_defect_event(request.frame_id,
+                                         request.confidence,
+                                         class_id,
+                                         stored.image_ref,
+                                         request.object_name,
+                                         &error)) {
+        result.error = "MySQL event write failed: " + error;
+        result.pending_saved = save_pending(pending_store_, request, evidence, &error);
+        if (!result.pending_saved && !error.empty()) {
+            result.error += "; pending save failed: " + error;
+        }
+        return result;
+    }
+
+    if (!redis_events_.publish_storage_event(request.frame_id,
+                                             class_id,
+                                             request.object_name,
+                                             stored.image_ref,
+                                             &error)) {
+        result.error = "Redis event publish failed: " + error;
+        result.pending_saved = save_pending(pending_store_, request, evidence, &error);
         if (!result.pending_saved && !error.empty()) {
             result.error += "; pending save failed: " + error;
         }
@@ -127,10 +141,8 @@ StorageResult StorageService::store_defect(const StorageRequest& request) {
 
 PendingRecoveryResult StorageService::retry_pending(std::size_t max_events) {
     PendingRecoveryResult result;
-    PendingDefectStore pending_store(lake_path_);
-    EvidenceStore evidence_store(lake_path_);
 
-    const std::vector<PendingDefectEvent> pending = pending_store.load_pending(max_events);
+    const std::vector<PendingDefectEvent> pending = pending_store_.load_pending(max_events);
     result.attempted = pending.size();
     for (std::size_t i = 0; i < pending.size(); ++i) {
         const PendingDefectEvent& event = pending[i];
@@ -142,23 +154,32 @@ PendingRecoveryResult StorageService::retry_pending(std::size_t max_events) {
 
         std::string error;
         const EvidenceWriteResult stored =
-            evidence_store.write_evidence_image(event.object_name, image, &error);
+            minio_store_.write_evidence_image(event.object_name, image, &error);
         if (!stored.ok) {
             ++result.still_pending;
             continue;
         }
 
-        if (!write_defect_log(event.frame_id,
-                              event.confidence,
-                              event.class_id,
-                              stored.image_ref,
-                              event.object_name,
-                              lake_path_)) {
+        if (!event_store_.write_defect_event(event.frame_id,
+                                             event.confidence,
+                                             event.class_id,
+                                             stored.image_ref,
+                                             event.object_name,
+                                             &error)) {
             ++result.still_pending;
             continue;
         }
 
-        if (!pending_store.mark_recovered(event, &error)) {
+        if (!redis_events_.publish_storage_event(event.frame_id,
+                                                 event.class_id,
+                                                 event.object_name,
+                                                 stored.image_ref,
+                                                 &error)) {
+            ++result.still_pending;
+            continue;
+        }
+
+        if (!pending_store_.mark_recovered(event, &error)) {
             ++result.still_pending;
             continue;
         }
@@ -168,6 +189,5 @@ PendingRecoveryResult StorageService::retry_pending(std::size_t max_events) {
 }
 
 std::size_t StorageService::pending_count(std::size_t max_events) const {
-    PendingDefectStore pending_store(lake_path_);
-    return pending_store.load_pending(max_events).size();
+    return pending_store_.load_pending(max_events).size();
 }

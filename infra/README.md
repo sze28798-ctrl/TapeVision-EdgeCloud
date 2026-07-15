@@ -1,76 +1,74 @@
-# TapeVision Infra Modes
+# TapeVision Infra
 
-This project uses two JuiceFS modes.
+This directory provides a local demo stack and production-style systemd templates for the storage path used by the edge node.
 
-## dev-local
+## Storage Roles
 
-Use this for quick local testing without external services.
+The edge node separates storage by responsibility:
 
-- Metadata: SQLite
-- JuiceFS object storage: local file directory
-- Mount point: `central_cloud/mount_point`
+- MinIO/S3 stores evidence images.
+- MySQL stores structured defect event indexes.
+- Redis stores event notifications or hot cache entries.
+- Local pending spool stores failed evidence tasks until retry succeeds.
 
-Run:
+The default C++ adapters are dependency-light replay implementations so the project can build without linking SDKs:
 
-```bash
-./infra/start_juicefs_dev_local.sh
-```
+- MinIO writes are represented as S3-shaped files under `TV_MINIO_OBJECT_ROOT/TV_MINIO_BUCKET`.
+- MySQL writes are represented as SQL replay lines under `TV_MYSQL_EVENT_LOG_PATH`.
+- Redis writes are represented as stream command replay lines under `TV_REDIS_EVENT_LOG_PATH`.
 
-This proves the C++ code writes through a real FUSE-mounted JuiceFS path, but it is still single-machine infrastructure.
+For real clients, configure CMake with `-DTAPEVISION_USE_REAL_STORAGE_CLIENTS=ON`. That mode compiles `storage_backends_sdk.cpp` and uses:
 
-## demo-realistic
+- AWS SDK for C++ S3Client against MinIO/S3.
+- MySQL Connector/C++ with `INSERT ... ON DUPLICATE KEY UPDATE`.
+- hiredis with Redis `XADD`.
 
-Use this for interview demos and architecture discussion.
+The edge pipeline code still calls the same storage interfaces.
 
-- Metadata: Redis
-- JuiceFS object storage: MinIO S3-compatible bucket
-- Mount point: `central_cloud/mount_point`
+## Local Demo Services
 
 Run:
 
 ```bash
 ./infra/start_demo_services.sh
-./infra/start_juicefs_demo_realistic.sh
 ```
 
-If `minio/mc` is not already available locally, create bucket `tapevision-juicefs` from the MinIO console:
+This starts Redis, MinIO and MySQL with Docker Compose.
 
-- URL: `http://127.0.0.1:9001`
-- User: `tapevision`
-- Password: `tapevision123`
+Useful defaults:
 
-Then rerun:
+- MinIO console: `http://127.0.0.1:9001`
+- MinIO user: `tapevision`
+- MinIO password: `tapevision123`
+- MySQL DSN: `mysql://tapevision:tapevision123@127.0.0.1:3306/tapevision`
+- Redis URL: `redis://127.0.0.1:6379/0`
+
+Then run the edge binary:
 
 ```bash
-./infra/start_juicefs_demo_realistic.sh
+./edge_node/build/tapevision_edge_node
 ```
 
-## Stop JuiceFS
+## Runtime Environment
 
-```bash
-./infra/stop_juicefs.sh
-```
-
-## Interview Positioning
-
-The production-facing story should be:
-
-- The C++ edge node writes evidence images to `TV_LAKE_PATH/evidence/`.
-- The C++ edge node writes the lightweight index to `TV_LAKE_PATH/defect_db.csv`.
-- JuiceFS provides the POSIX mount that makes those paths look like normal files.
-- Redis stores JuiceFS metadata.
-- MinIO/S3 stores JuiceFS file blocks.
-- `defect_db.csv` stores `image_ref` relative paths such as `evidence/defect_frame_42.jpg`, not image bytes.
-
-SQLite plus local file storage is only a development fallback.
-
-## Production Template
-
-See `PRODUCTION.md` for the systemd-based deployment template and `install_production_systemd.sh` for a sudo installer. The C++ binary reads runtime settings from environment variables such as:
+The C++ binary reads runtime settings from environment variables such as:
 
 - `TV_VIDEO_PATH`
 - `TV_ENGINE_PATH`
-- `TV_LAKE_PATH`
+- `TV_PENDING_SPOOL_PATH`
+- `TV_MINIO_OBJECT_ROOT`
+- `TV_MINIO_BUCKET`
+- `TV_MYSQL_EVENT_LOG_PATH`
+- `TV_REDIS_EVENT_LOG_PATH`
+- `MINIO_ENDPOINT`
+- `MINIO_ACCESS_KEY`
+- `MINIO_SECRET_KEY`
+- `MYSQL_DSN`
+- `REDIS_URL`
 - `TV_LOOP_VIDEO`
 
-This lets production switch paths and service addresses without recompiling.
+See `production.env.example` for a complete template.
+
+## Production Template
+
+See `PRODUCTION.md` for the systemd-based deployment template and `install_production_systemd.sh` for a sudo installer.

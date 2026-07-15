@@ -1,5 +1,11 @@
 # Edge Node Readable Rewrite Design
 
+> Historical note: this design captured the 2026-06-30 readable-rewrite checkpoint.
+> The current storage architecture has since moved to MinIO/S3 evidence objects,
+> MySQL event indexes, Redis event notifications and local pending spool.
+> Use `docs/architecture.md`, `docs/reproduction-notes.md` and
+> `docs/cpp-backend-interview-guide.md` as the current source of truth.
+
 ## Goal
 
 Rewrite the self-owned edge-node layer so the project reads from first principles:
@@ -306,4 +312,3 @@ The rewrite is acceptable when:
 - CPU tests pass.
 - Full edge-node target builds in the current environment.
 - The adversarial review is completed and any serious findings are fixed or explicitly documented.
-

@@ -22,3 +22,17 @@ services:
     volumes:
       - ../central_cloud/demo_data/minio:/data
     restart: unless-stopped
+
+  mysql:
+    image: mysql:8.4
+    container_name: tapevision-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: tapevision_root
+      MYSQL_DATABASE: tapevision
+      MYSQL_USER: tapevision
+      MYSQL_PASSWORD: tapevision123
+    ports:
+      - "3306:3306"
+    volumes:
+      - ../central_cloud/demo_data/mysql:/var/lib/mysql
+    restart: unless-stopped

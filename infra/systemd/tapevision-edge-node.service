@@ -1,8 +1,8 @@
 [Unit]
 Description=TapeVision TensorRT edge inference node
-After=network-online.target tapevision-juicefs.service
+After=network-online.target tapevision-minio.service tapevision-mysql.service tapevision-redis.service
 Wants=network-online.target
-Requires=tapevision-juicefs.service
+Requires=tapevision-minio.service tapevision-mysql.service tapevision-redis.service
 
 [Service]
 Type=simple

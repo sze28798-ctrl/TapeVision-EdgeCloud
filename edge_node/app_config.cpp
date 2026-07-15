@@ -10,7 +10,16 @@ const char* const kVideoPath =
     "/home/WD24301037/TapeVision-EdgeCloud/edge_node/tensorrtx/assets/test_factory.mp4";
 const char* const kYoloV8EnginePath =
     "/home/WD24301037/TapeVision-EdgeCloud/edge_node/tensorrtx/yolov8/build/yolov8n.engine";
-const char* const kLakePath = "/home/WD24301037/TapeVision-EdgeCloud/central_cloud/mount_point";
+const char* const kPendingSpoolPath = "/home/WD24301037/TapeVision-EdgeCloud/central_cloud/pending_spool";
+const char* const kMinioObjectRoot = "/home/WD24301037/TapeVision-EdgeCloud/central_cloud/minio_objects";
+const char* const kMinioBucket = "tapevision-evidence";
+const char* const kMySqlEventLogPath = "/home/WD24301037/TapeVision-EdgeCloud/central_cloud/mysql/defect_events.sql";
+const char* const kRedisEventLogPath = "/home/WD24301037/TapeVision-EdgeCloud/central_cloud/redis/defect_events.stream";
+const char* const kMinioEndpoint = "";
+const char* const kMinioAccessKey = "";
+const char* const kMinioSecretKey = "";
+const char* const kMySqlDsn = "";
+const char* const kRedisUrl = "";
 const bool kLoopVideoInput = false;
 const float kDefectThreshold = 0.80f;
 const int kDefectClassId = -1;
@@ -113,7 +122,16 @@ AppConfig load_config() {
     AppConfig config;
     config.video_path = env_or_default("TV_VIDEO_PATH", kVideoPath);
     config.engine_path = env_or_default("TV_ENGINE_PATH", kYoloV8EnginePath);
-    config.lake_path = env_or_default("TV_LAKE_PATH", kLakePath);
+    config.pending_spool_path = env_or_default("TV_PENDING_SPOOL_PATH", kPendingSpoolPath);
+    config.minio_object_root = env_or_default("TV_MINIO_OBJECT_ROOT", kMinioObjectRoot);
+    config.minio_bucket = env_or_default("TV_MINIO_BUCKET", kMinioBucket);
+    config.mysql_event_log_path = env_or_default("TV_MYSQL_EVENT_LOG_PATH", kMySqlEventLogPath);
+    config.redis_event_log_path = env_or_default("TV_REDIS_EVENT_LOG_PATH", kRedisEventLogPath);
+    config.minio_endpoint = env_or_default("MINIO_ENDPOINT", kMinioEndpoint);
+    config.minio_access_key = env_or_default("MINIO_ACCESS_KEY", kMinioAccessKey);
+    config.minio_secret_key = env_or_default("MINIO_SECRET_KEY", kMinioSecretKey);
+    config.mysql_dsn = env_or_default("MYSQL_DSN", kMySqlDsn);
+    config.redis_url = env_or_default("REDIS_URL", kRedisUrl);
     config.loop_video_input = env_bool_or_default("TV_LOOP_VIDEO", kLoopVideoInput);
     config.defect_threshold = env_float_or_default("TV_DEFECT_THRESHOLD", kDefectThreshold, 0.0f, 1.0f);
     config.defect_class_id = env_int_or_default("TV_DEFECT_CLASS_ID", kDefectClassId, -1, 10000);
@@ -132,7 +150,16 @@ AppConfig load_config() {
 void log_config(const AppConfig& config) {
     std::cerr << "[Config] video_path=" << config.video_path << std::endl;
     std::cerr << "[Config] engine_path=" << config.engine_path << std::endl;
-    std::cerr << "[Config] lake_path=" << config.lake_path << std::endl;
+    std::cerr << "[Config] pending_spool_path=" << config.pending_spool_path << std::endl;
+    std::cerr << "[Config] minio_object_root=" << config.minio_object_root << std::endl;
+    std::cerr << "[Config] minio_bucket=" << config.minio_bucket << std::endl;
+    std::cerr << "[Config] mysql_event_log_path=" << config.mysql_event_log_path << std::endl;
+    std::cerr << "[Config] redis_event_log_path=" << config.redis_event_log_path << std::endl;
+    std::cerr << "[Config] minio_endpoint=" << config.minio_endpoint << std::endl;
+    std::cerr << "[Config] minio_access_key=" << (config.minio_access_key.empty() ? "<empty>" : "<set>") << std::endl;
+    std::cerr << "[Config] minio_secret_key=" << (config.minio_secret_key.empty() ? "<empty>" : "<set>") << std::endl;
+    std::cerr << "[Config] mysql_dsn=" << config.mysql_dsn << std::endl;
+    std::cerr << "[Config] redis_url=" << config.redis_url << std::endl;
     std::cerr << "[Config] loop_video_input=" << (config.loop_video_input ? "true" : "false") << std::endl;
     std::cerr << "[Config] defect_threshold=" << config.defect_threshold << std::endl;
     std::cerr << "[Config] defect_class_id=" << config.defect_class_id << std::endl;

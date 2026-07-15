@@ -1,5 +1,11 @@
 # Edge Node Readable Rewrite Implementation Plan
 
+> Historical note: this plan captured the 2026-06-30 readable-rewrite checkpoint.
+> The current storage architecture has since moved to MinIO/S3 evidence objects,
+> MySQL event indexes, Redis event notifications and local pending spool.
+> Use `docs/architecture.md`, `docs/reproduction-notes.md` and
+> `docs/cpp-backend-interview-guide.md` as the current source of truth.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Rewrite the self-owned edge-node layer into readable modules that follow `frame source -> preprocess -> detector -> defect filter -> storage service -> pending recovery`.
@@ -1284,4 +1290,3 @@ git commit -m "fix: address readable rewrite review findings"
 ```
 
 If no review fixes were needed, do not create an empty commit.
-

@@ -1,0 +1,17 @@
+[Unit]
+Description=TapeVision MySQL event index
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/tapevision/tapevision.env
+ExecStartPre=/bin/bash -lc 'mkdir -p "$TV_ROOT"/central_cloud/demo_data/mysql'
+ExecStartPre=-/usr/bin/docker rm -f tapevision-mysql
+ExecStart=/bin/bash -lc 'exec /usr/bin/docker run --name tapevision-mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=tapevision_root -e MYSQL_DATABASE=tapevision -e MYSQL_USER=tapevision -e MYSQL_PASSWORD=tapevision123 -v "$TV_ROOT"/central_cloud/demo_data/mysql:/var/lib/mysql mysql:8.4'
+ExecStop=-/usr/bin/docker stop tapevision-mysql
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

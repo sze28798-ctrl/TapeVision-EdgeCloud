@@ -22,19 +22,50 @@ bool directory_exists(const std::string& path) {
 }
 
 bool make_directory(const std::string& path, std::string* error) {
+    if (path.empty()) {
+        if (error) {
+            *error = "directory path is empty";
+        }
+        return false;
+    }
     if (directory_exists(path)) {
         return true;
     }
-    if (mkdir(path.c_str(), 0755) == 0) {
-        return true;
+
+    std::string current;
+    std::size_t start = 0;
+    if (path[0] == '/') {
+        current = "/";
+        start = 1;
     }
-    if (errno == EEXIST && directory_exists(path)) {
-        return true;
+
+    while (start <= path.size()) {
+        const std::string::size_type pos = path.find('/', start);
+        const std::string part = path.substr(start, pos == std::string::npos ? pos : pos - start);
+        if (!part.empty()) {
+            if (current.empty()) {
+                current = part;
+            } else if (current == "/") {
+                current += part;
+            } else {
+                current += "/" + part;
+            }
+            if (!directory_exists(current)) {
+                if (mkdir(current.c_str(), 0755) != 0 &&
+                    !(errno == EEXIST && directory_exists(current))) {
+                    if (error) {
+                        *error = "mkdir " + current + " failed: " + std::strerror(errno);
+                    }
+                    return false;
+                }
+            }
+        }
+        if (pos == std::string::npos) {
+            break;
+        }
+        start = pos + 1;
     }
-    if (error) {
-        *error = "mkdir " + path + " failed: " + std::strerror(errno);
-    }
-    return false;
+    return directory_exists(path);
 }
 
 std::string basename_safe(const std::string& path) {
@@ -141,8 +172,8 @@ void cleanup_completed_markers(const std::string& meta_dir) {
 
 }  // namespace
 
-PendingDefectStore::PendingDefectStore(const std::string& lake_path)
-    : root_dir_(path_join(lake_path, "pending_defects")),
+PendingDefectStore::PendingDefectStore(const std::string& pending_spool_path)
+    : root_dir_(pending_spool_path),
       image_dir_(path_join(root_dir_, "images")),
       meta_dir_(path_join(root_dir_, "meta")) {}
 
